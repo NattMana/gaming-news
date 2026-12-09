@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { WorkspaceTabs } from '@/app/admin/_components/workspace-tabs';
 import type { Article, PageResult } from '@/lib/types';
 type Filters = {
   page: number;
@@ -257,9 +258,13 @@ export default function ArticlesPage() {
         </div>
         <div className="nav-label">WORKSPACE</div>
         <div className="nav-item active">
-          <span className="nav-icon">▤</span>
-          <span className="nav-text">Articles</span>
+          <span className="nav-icon">🎮</span>
+          <span className="nav-text">Gaming</span>
         </div>
+        <Link className="nav-item" href="/admin/market">
+          <span className="nav-icon">📈</span>
+          <span className="nav-text">US Market</span>
+        </Link>
         <div className="sidebar-foot">
           GAMING NEWS
           <br />
@@ -268,7 +273,10 @@ export default function ArticlesPage() {
       </aside>
       <main className="main">
         <div className="topline">
-          <div className="crumb">Workspace&nbsp; / &nbsp;Articles</div>
+          <div className="topline-left">
+            <div className="crumb">Workspace&nbsp; / &nbsp;Articles</div>
+            <WorkspaceTabs active="gaming" />
+          </div>
           <div className="user-chip">
             <span className="avatar">N</span> News editor
           </div>

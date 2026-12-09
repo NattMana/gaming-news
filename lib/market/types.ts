@@ -1,0 +1,97 @@
+export type MarketImpact = 'high' | 'medium' | 'low';
+export type MarketPipelineStatus = 'ready' | 'processing' | 'sent' | 'retry' | 'failed';
+
+export type MarketArticle = {
+  id: string | number;
+  url_hash: string | null;
+  canonical_url: string | null;
+  raw_url: string | null;
+  title: string | null;
+  content: string | null;
+  creator: string | null;
+  pub_date: string | null;
+  source: string | null;
+  category: string | null;
+  region: string | null;
+  language: string | null;
+  fetched_at: string | null;
+  created_at: string | null;
+  ai_title: string | null;
+  ai_short_summary_2_sentences: string | null;
+  ai_full_summary: string | null;
+  affected_tickers: string | null;
+  market_impact: string | null;
+  ai_impact_reason: string | null;
+  status: string | null;
+  retry_count: number | null;
+  last_error: string | null;
+};
+
+export type MarketFilters = {
+  page: number;
+  pageSize: number;
+  status: string;
+  impact: string;
+  category: string;
+  source: string;
+  ticker: string;
+  q: string;
+};
+
+export type MarketPageResult = {
+  items: MarketArticle[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+};
+
+export type TrendingTicker = {
+  ticker: string;
+  count: number;
+};
+
+export type MarketStatusCounts = {
+  ready: number;
+  processing: number;
+  sent: number;
+  retry: number;
+  failed: number;
+};
+
+export type MarketStats = {
+  totalSent: number;
+  totalAll: number;
+  highImpact24h: number;
+  trendingTickers: TrendingTicker[];
+  statusCounts: MarketStatusCounts;
+  categories: string[];
+  sources: string[];
+};
+
+const IGNORED_TICKER_VALUES = new Set([
+  '',
+  'ไม่มีข้อมูล',
+  'none',
+  'n/a',
+  'na',
+  'null',
+  '-',
+  'unknown',
+]);
+
+export function parseAffectedTickers(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(',')) {
+    const cleaned = part.trim().replace(/^\$+/, '').trim();
+    if (!cleaned || IGNORED_TICKER_VALUES.has(cleaned.toLowerCase())) continue;
+    const upper = cleaned.toUpperCase();
+    if (!seen.has(upper)) {
+      seen.add(upper);
+      result.push(upper);
+    }
+  }
+  return result;
+}
