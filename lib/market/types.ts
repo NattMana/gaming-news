@@ -95,3 +95,4 @@ export function parseAffectedTickers(raw: string | null | undefined): string[] {
   }
   return result;
 }
+

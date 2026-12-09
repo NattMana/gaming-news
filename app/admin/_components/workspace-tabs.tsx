@@ -23,3 +23,4 @@ export function WorkspaceTabs({ active }: { active: 'gaming' | 'market' }) {
     </nav>
   );
 }
+
