@@ -87,6 +87,10 @@ export const mockMarketArticles: MarketArticle[] = [
     status: 'sent',
     retry_count: 0,
     last_error: null,
+    fb_status: 'posted',
+    fb_post_id: '100000000000000_9876543210',
+    fb_posted_at: hoursAgo(9),
+    fb_error: null,
   },
   {
     id: 104,

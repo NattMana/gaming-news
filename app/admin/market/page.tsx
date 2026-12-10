@@ -3,6 +3,11 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { WorkspaceTabs } from '@/app/admin/_components/workspace-tabs';
 import {
+  MarketFacebookModal,
+  type PublishedPayload,
+} from '@/app/admin/market/_components/market-fb-modal';
+import {
+  buildFacebookPostUrl,
   type MarketArticle,
   type MarketPageResult,
   type MarketStats,
@@ -44,7 +49,7 @@ function buildQuery(f: UIFilters): string {
   return p.toString();
 }
 
-function formatThaiDateTime(value: string | null): string {
+function formatThaiDateTime(value: string | null | undefined): string {
   if (!value) return 'ไม่ระบุเวลา';
   const d = new Date(value);
   if (!Number.isFinite(d.getTime())) return 'ไม่ระบุเวลา';
@@ -106,12 +111,16 @@ function MarketCard({
   article,
   activeTicker,
   now,
+  graphicHref,
   onSelectTicker,
+  onOpenPublishModal,
 }: {
   article: MarketArticle;
   activeTicker: string;
   now: number;
+  graphicHref: string;
   onSelectTicker: (ticker: string) => void;
+  onOpenPublishModal: (article: MarketArticle) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const tickers = parseAffectedTickers(article.affected_tickers);
@@ -122,6 +131,11 @@ function MarketCard({
   const extUrl = safeExternalUrl(article.raw_url, article.canonical_url);
   const rel = formatRelativeTime(article.pub_date, now);
 
+  const isPosted = Boolean(article.fb_post_id?.trim() || article.fb_status === 'posted');
+  const isPublishing = !isPosted && article.fb_status === 'publishing';
+  const isFailed = !isPosted && article.fb_status === 'failed';
+  const fbPostUrl = buildFacebookPostUrl(article.fb_post_id);
+
   return (
     <article className="market-card">
       <div className="market-card-top">
@@ -130,14 +144,19 @@ function MarketCard({
           {article.category?.trim() && (
             <span className="badge market-cat-badge">{article.category.trim()}</span>
           )}
+          {isPosted && (
+            <span className="market-fb-posted-badge" title="เผยแพร่ลงเพจ Facebook แล้ว">
+              ✓ โพสต์แล้ว
+              {article.fb_posted_at ? ` · ${formatThaiDateTime(article.fb_posted_at)}` : ''}
+            </span>
+          )}
         </div>
         <div className="market-card-meta">
-          <span className="market-source">{article.source?.trim() || article.creator || 'ไม่ระบุแหล่งข่าว'}</span>
+          <span className="market-source">
+            {article.source?.trim() || article.creator || 'ไม่ระบุแหล่งข่าว'}
+          </span>
           <span className="market-dot">·</span>
-          <time
-            dateTime={article.pub_date || undefined}
-            title="เวลาประเทศไทย (Asia/Bangkok)"
-          >
+          <time dateTime={article.pub_date || undefined} title="เวลาประเทศไทย (Asia/Bangkok)">
             {formatThaiDateTime(article.pub_date)}
           </time>
           {rel && (
@@ -149,7 +168,11 @@ function MarketCard({
         </div>
       </div>
 
-      <h2 className="market-card-title">{headline}</h2>
+      <h2 className="market-card-title">
+        <Link href={graphicHref} className="market-card-title-link" title="เปิด Graphic Studio เพื่อแต่งภาพข่าวนี้">
+          {headline}
+        </Link>
+      </h2>
 
       {reason && (
         <div className="market-reason">
@@ -187,32 +210,67 @@ function MarketCard({
         </div>
       )}
 
+      {isFailed && article.fb_error && (
+        <div className="market-fb-failed-note" role="alert">
+          โพสต์ลง Facebook ล่าสุดไม่สำเร็จ: {article.fb_error}
+        </div>
+      )}
+
       <div className="market-card-actions">
-        {fullSummary ? (
+        <div className="market-card-actions-left">
+          {fullSummary && (
+            <button
+              type="button"
+              className="market-expand-btn"
+              onClick={() => setExpanded((v) => !v)}
+              aria-expanded={expanded}
+            >
+              {expanded ? 'ซ่อนสรุปฉบับเต็ม ▲' : 'อ่านสรุปฉบับเต็ม ▼'}
+            </button>
+          )}
+          {extUrl ? (
+            <a
+              href={extUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="market-source-link"
+            >
+              อ่านต้นฉบับ ↗
+            </a>
+          ) : (
+            <span className="market-no-ticker">ไม่มีลิงก์ต้นฉบับ</span>
+          )}
+        </div>
+
+        <div className="market-card-actions-right">
+          {isPosted && fbPostUrl && (
+            <a
+              href={fbPostUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="market-fb-post-link"
+            >
+              ดูโพสต์บน Facebook ↗
+            </a>
+          )}
+          <Link href={graphicHref} className="market-graphic-btn">
+            🎨 แต่งภาพกราฟิก
+          </Link>
           <button
             type="button"
-            className="market-expand-btn"
-            onClick={() => setExpanded((v) => !v)}
-            aria-expanded={expanded}
+            className={`fb-publish-trigger market-fb-btn ${isPosted ? 'market-fb-btn-done' : ''}`}
+            disabled={isPosted || isPublishing}
+            onClick={() => onOpenPublishModal(article)}
           >
-            {expanded ? 'ซ่อนสรุปฉบับเต็ม ▲' : 'อ่านสรุปฉบับเต็ม ▼'}
+            {isPosted
+              ? '✓ โพสต์แล้ว'
+              : isPublishing
+                ? 'กำลังโพสต์…'
+                : isFailed
+                  ? 'ลองโพสต์ Facebook อีกครั้ง'
+                  : 'โพสต์ลง Facebook'}
           </button>
-        ) : (
-          <span />
-        )}
-
-        {extUrl ? (
-          <a
-            href={extUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="market-source-link"
-          >
-            อ่านต้นฉบับ ↗
-          </a>
-        ) : (
-          <span className="market-no-ticker">ไม่มีลิงก์ต้นฉบับ</span>
-        )}
+        </div>
       </div>
     </article>
   );
@@ -225,6 +283,8 @@ export default function USMarketPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(0);
+  const [modalArticle, setModalArticle] = useState<MarketArticle | null>(null);
+  const [toast, setToast] = useState('');
 
   useEffect(() => {
     const p = new URLSearchParams(location.search);
@@ -289,9 +349,42 @@ export default function USMarketPage() {
     setFilters((prev) => ({ ...prev, [key]: value, page: 1 }));
   };
 
+  const handlePublished = useCallback(
+    (articleId: string | number, payload: PublishedPayload) => {
+      setData((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          items: prev.items.map((item) =>
+            String(item.id) === String(articleId)
+              ? {
+                  ...item,
+                  fb_status: 'posted',
+                  fb_post_id: payload.postId,
+                  fb_posted_at: payload.postedAt,
+                  fb_error: null,
+                }
+              : item,
+          ),
+        };
+      });
+      setToast('เผยแพร่ข่าวลง Facebook Page สำเร็จ');
+      window.setTimeout(() => setToast(''), 3500);
+    },
+    [],
+  );
+
   const hasActiveFilters = Boolean(
     filters.impact || filters.category || filters.source || filters.ticker || filters.q.trim(),
   );
+
+  const currentBackHref = (() => {
+    const q = buildQuery(filters);
+    return `/admin/market${q ? `?${q}` : ''}`;
+  })();
+
+  const makeGraphicHref = (a: MarketArticle) =>
+    `/admin/market/${encodeURIComponent(String(a.id))}/graphic?back=${encodeURIComponent(currentBackHref)}`;
 
   return (
     <div className="shell">
@@ -332,7 +425,7 @@ export default function USMarketPage() {
             <div className="eyebrow">US EQUITIES &amp; MACRO FEED</div>
             <h1 className="heading">US Market (ข่าวหุ้นสหรัฐฯ)</h1>
             <p className="subheading">
-              สรุปข่าวตลาดหุ้นสหรัฐฯ วิเคราะห์ผลกระทบและหุ้นที่เกี่ยวข้องด้วย AI (Read-only · เวลาไทย Asia/Bangkok)
+              สรุปข่าวตลาดหุ้นสหรัฐฯ วิเคราะห์ผลกระทบและหุ้นที่เกี่ยวข้องด้วย AI พร้อมโพสต์ลงเพจ Facebook (เวลาไทย Asia/Bangkok)
             </p>
           </div>
           <div className="live-tag">
@@ -371,7 +464,15 @@ export default function USMarketPage() {
               ) : (
                 stats.trendingTickers.map(({ ticker, count }) => {
                   const active = filters.ticker.toUpperCase() === ticker;
-                  return (
+                  const currentBackHref = (() => {
+    const q = buildQuery(filters);
+    return `/admin/market${q ? `?${q}` : ''}`;
+  })();
+
+  const makeGraphicHref = (a: MarketArticle) =>
+    `/admin/market/${encodeURIComponent(String(a.id))}/graphic?back=${encodeURIComponent(currentBackHref)}`;
+
+  return (
                     <button
                       key={ticker}
                       type="button"
@@ -514,7 +615,9 @@ export default function USMarketPage() {
                     article={article}
                     activeTicker={filters.ticker}
                     now={now}
+                    graphicHref={makeGraphicHref(article)}
                     onSelectTicker={(t) => patch('ticker', t)}
+                    onOpenPublishModal={(a) => setModalArticle(a)}
                   />
                 ))}
               </div>
@@ -561,7 +664,22 @@ export default function USMarketPage() {
           )}
         </section>
       </main>
+
+      {modalArticle && (
+        <MarketFacebookModal
+          article={modalArticle}
+          pageName="หมาใหญ่ หมีข่าว"
+          graphicHref={makeGraphicHref(modalArticle)}
+          onClose={() => setModalArticle(null)}
+          onPublished={handlePublished}
+        />
+      )}
+
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }
-

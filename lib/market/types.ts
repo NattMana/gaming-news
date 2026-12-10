@@ -1,5 +1,6 @@
 export type MarketImpact = 'high' | 'medium' | 'low';
 export type MarketPipelineStatus = 'ready' | 'processing' | 'sent' | 'retry' | 'failed';
+export type MarketFacebookStatus = 'publishing' | 'posted' | 'failed';
 
 export type MarketArticle = {
   id: string | number;
@@ -25,6 +26,10 @@ export type MarketArticle = {
   status: string | null;
   retry_count: number | null;
   last_error: string | null;
+  fb_status?: string | null;
+  fb_post_id?: string | null;
+  fb_posted_at?: string | null;
+  fb_error?: string | null;
 };
 
 export type MarketFilters = {
@@ -67,6 +72,7 @@ export type MarketStats = {
   statusCounts: MarketStatusCounts;
   categories: string[];
   sources: string[];
+  fbPageName?: string;
 };
 
 const IGNORED_TICKER_VALUES = new Set([
@@ -96,3 +102,9 @@ export function parseAffectedTickers(raw: string | null | undefined): string[] {
   return result;
 }
 
+export function buildFacebookPostUrl(postId: string | null | undefined): string | null {
+  if (!postId) return null;
+  const trimmed = postId.trim();
+  if (!/^[\w:-]{3,200}$/.test(trimmed)) return null;
+  return `https://www.facebook.com/${encodeURIComponent(trimmed)}`;
+}

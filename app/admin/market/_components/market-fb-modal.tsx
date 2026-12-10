@@ -1,0 +1,390 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { formatMarketFacebookMessage } from '@/lib/market/facebook-template';
+import { buildFacebookPostUrl, type MarketArticle } from '@/lib/market/types';
+
+const API_BASE = process.env.NEXT_PUBLIC_BASE_PATH || '';
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_MIME = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+
+type PublishState = 'idle' | 'publishing' | 'success' | 'error';
+
+export type PublishedPayload = {
+  postId: string;
+  postedAt: string;
+};
+
+export function MarketFacebookModal({
+  article,
+  pageName,
+  graphicHref,
+  onClose,
+  onPublished,
+}: {
+  article: MarketArticle;
+  pageName: string;
+  graphicHref: string;
+  onClose: () => void;
+  onPublished: (articleId: string | number, payload: PublishedPayload) => void;
+}) {
+  const defaultCaption = useMemo(() => formatMarketFacebookMessage(article), [article]);
+  const storageKey = `market-fb-publish:${String(article.id)}:caption`;
+  const publishingRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [caption, setCaption] = useState(defaultCaption);
+  const [restored, setRestored] = useState(false);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageUrl, setImageUrl] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+  const [status, setStatus] = useState<PublishState>('idle');
+  const [error, setError] = useState('');
+  const [postId, setPostId] = useState(article.fb_post_id || '');
+
+  const busy = status === 'publishing';
+  const headline = (article.ai_title || article.title || '').trim() || 'ข่าวตลาดหุ้นสหรัฐฯ';
+  const postUrl = buildFacebookPostUrl(postId);
+
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(storageKey);
+      if (saved !== null && saved.trim()) {
+        setCaption(saved);
+      } else {
+        setCaption(defaultCaption);
+      }
+    } catch {
+      setCaption(defaultCaption);
+    }
+    setRestored(true);
+  }, [defaultCaption, storageKey]);
+
+  useEffect(() => {
+    if (!restored || status === 'success') return;
+    try {
+      sessionStorage.setItem(storageKey, caption);
+    } catch {}
+  }, [caption, restored, status, storageKey]);
+
+  useEffect(() => {
+    if (!imageFile) {
+      setImageUrl('');
+      return;
+    }
+    const url = URL.createObjectURL(imageFile);
+    setImageUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [imageFile]);
+
+  const applySelectedImage = useCallback((file: File | null | undefined) => {
+    if (!file) return;
+    if (!ALLOWED_MIME.includes(file.type)) {
+      setError('รองรับเฉพาะไฟล์ภาพ PNG, JPG, WEBP หรือ GIF เท่านั้น');
+      setStatus('error');
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setError('ขนาดไฟล์รูปภาพต้องไม่เกิน 10 MB');
+      setStatus('error');
+      return;
+    }
+    setError('');
+    setStatus((prev) => (prev === 'error' ? 'idle' : prev));
+    setImageFile(file);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !publishingRef.current) {
+        onClose();
+      }
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      if (publishingRef.current) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const pasted = item.getAsFile();
+          if (pasted) {
+            applySelectedImage(pasted);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onPaste);
+    };
+  }, [applySelectedImage, onClose]);
+
+  async function confirmPublish() {
+    if (busy || publishingRef.current) return;
+    if (!caption.trim()) {
+      setError('กรุณาใส่ข้อความก่อนยืนยันโพสต์ลง Facebook');
+      setStatus('error');
+      return;
+    }
+
+    setStatus('publishing');
+    publishingRef.current = true;
+    setError('');
+
+    try {
+      const endpoint = `${API_BASE}/api/market/news/${encodeURIComponent(String(article.id))}/facebook`;
+      let response: Response;
+
+      if (imageFile) {
+        const form = new FormData();
+        form.set('caption', caption);
+        form.set('image', imageFile, imageFile.name || 'market-news.png');
+        response = await fetch(endpoint, {
+          method: 'POST',
+          body: form,
+          cache: 'no-store',
+        });
+      } else {
+        response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: caption }),
+          cache: 'no-store',
+        });
+      }
+
+      const result = await response.json().catch(() => null);
+
+      if (response.status === 409 && result?.code === 'ALREADY_POSTED' && result?.postId) {
+        const existingPostId = String(result.postId);
+        const existingPostedAt =
+          typeof result.postedAt === 'string' ? result.postedAt : new Date().toISOString();
+        setPostId(existingPostId);
+        setStatus('success');
+        onPublished(article.id, { postId: existingPostId, postedAt: existingPostedAt });
+        try {
+          sessionStorage.removeItem(storageKey);
+        } catch {}
+        return;
+      }
+
+      if (!response.ok || !result?.success || typeof result.postId !== 'string') {
+        const diagnostics = [
+          result?.stage ? `ขั้นตอน: ${result.stage}` : '',
+          result?.photoId ? `Photo ID: ${result.photoId}` : '',
+          result?.facebookError?.code != null ? `Facebook code: ${result.facebookError.code}` : '',
+          result?.facebookError?.error_subcode != null
+            ? `subcode: ${result.facebookError.error_subcode}`
+            : '',
+        ].filter(Boolean);
+        const msg = result?.error || `เผยแพร่ไม่สำเร็จ (HTTP ${response.status})`;
+        throw new Error(`${msg}${diagnostics.length ? ` · ${diagnostics.join(' · ')}` : ''}`);
+      }
+
+      const newPostId = result.postId;
+      const newPostedAt =
+        typeof result.postedAt === 'string' ? result.postedAt : new Date().toISOString();
+      setStatus('success');
+      setPostId(newPostId);
+      try {
+        sessionStorage.removeItem(storageKey);
+      } catch {}
+      onPublished(article.id, { postId: newPostId, postedAt: newPostedAt });
+    } catch (e) {
+      setStatus('error');
+      setError(e instanceof Error ? e.message : 'เกิดข้อผิดพลาดขณะเผยแพร่ไปยัง Facebook');
+    } finally {
+      publishingRef.current = false;
+    }
+  }
+
+  return (
+    <div
+      className="market-fb-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="market-fb-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div className="market-fb-dialog">
+        <header className="market-fb-dialog-header">
+          <div>
+            <div className="fb-preview-eyebrow">FACEBOOK · PREVIEW &amp; EDIT (US MARKET)</div>
+            <h2 id="market-fb-modal-title">{headline}</h2>
+            <p>
+              แนบรูปภาพ (หรือกด Ctrl+V วางภาพกราฟ/สกรีนช็อต) หรือเปิด Graphic Studio แต่งแบนเนอร์ก่อนโพสต์ได้ทันที
+            </p>
+          </div>
+          <button
+            type="button"
+            className="market-fb-close-btn"
+            onClick={onClose}
+            disabled={busy}
+            aria-label="ปิดหน้าต่าง"
+          >
+            ✕ ปิด
+          </button>
+        </header>
+
+        <div className="market-fb-dialog-grid">
+          {/* Left: Image Upload + Live Facebook Post Preview */}
+          <section className="fb-preview-card">
+            <div className="fb-card-heading">
+              <h2>รูปภาพ &amp; ตัวอย่างโพสต์</h2>
+              <span>{imageFile ? 'Photo Post (รูป + ข้อความ)' : 'Feed Post (ข้อความ)'}</span>
+            </div>
+
+            <div
+              className={`market-fb-dropzone ${dragOver ? 'drag-over' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (!busy && status !== 'success') setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                if (busy || status === 'success') return;
+                applySelectedImage(e.dataTransfer.files?.[0]);
+              }}
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                style={{ display: 'none' }}
+                disabled={busy || status === 'success'}
+                onChange={(e) => {
+                  applySelectedImage(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <div className="market-fb-dropzone-actions">
+                <button
+                  type="button"
+                  className="market-fb-upload-btn"
+                  disabled={busy || status === 'success'}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  ＋ {imageFile ? 'เปลี่ยนรูปภาพ' : 'แนบรูปภาพประกอบโพสต์'}
+                </button>
+                <Link href={graphicHref} className="market-fb-studio-link">
+                  🎨 แต่งภาพใน Graphic Studio ↗
+                </Link>
+                {imageFile && (
+                  <button
+                    type="button"
+                    className="market-fb-remove-img"
+                    disabled={busy || status === 'success'}
+                    onClick={() => setImageFile(null)}
+                  >
+                    ✕ นำรูปออก
+                  </button>
+                )}
+              </div>
+              <small className="market-fb-drop-hint">
+                {imageFile
+                  ? `ไฟล์ที่แนบ: ${imageFile.name || 'clipboard-image.png'} (${(imageFile.size / 1024).toFixed(0)} KB)`
+                  : 'ลากไฟล์ภาพมาวางที่นี่ หรือกด Ctrl+V เพื่อวางรูปจากคลิปบอร์ด (PNG, JPG, WEBP ไม่เกิน 10 MB · ไม่ใส่รูปก็โพสต์เฉพาะข้อความได้)'}
+              </small>
+            </div>
+
+            <div className="fb-post-preview market-fb-live-preview">
+              <div className="fb-post-author">
+                <span>{pageName}</span>
+                <small>Facebook Page · เมื่อสักครู่ · 🌐</small>
+              </div>
+              <p className="market-fb-preview-text">
+                {caption || 'พิมพ์ข้อความที่ต้องการเผยแพร่...'}
+              </p>
+              {imageUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={imageUrl} alt="ตัวอย่างรูปภาพในโพสต์ Facebook" />
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="fb-secondary-button"
+              disabled={busy || status === 'success'}
+              onClick={() => setCaption(defaultCaption)}
+            >
+              ↺ รีเซ็ตกลับเป็นข้อความอัตโนมัติ
+            </button>
+          </section>
+
+          {/* Right: Editable Caption & Publish Trigger */}
+          <section className="fb-preview-card fb-caption-card">
+            <div className="fb-card-heading">
+              <h2>ข้อความโพสต์ (Caption)</h2>
+              <span>{caption.length.toLocaleString()} characters</span>
+            </div>
+            <label className="fb-caption-label" htmlFor="market-fb-caption">
+              แก้ไขข้อความก่อนโพสต์
+            </label>
+            <textarea
+              id="market-fb-caption"
+              value={caption}
+              onChange={(e) => setCaption(e.target.value)}
+              rows={15}
+              placeholder="ใส่ข้อความข่าวหุ้นที่ต้องการเผยแพร่"
+              disabled={busy || status === 'success'}
+            />
+
+            {error && (
+              <div className="fb-publish-error" role="alert">
+                {error}
+              </div>
+            )}
+
+            {status === 'success' && (
+              <div className="fb-publish-success" role="status">
+                เผยแพร่โพสต์ไปยัง Facebook Page สำเร็จ
+                {postId ? ` · Post ID: ${postId}` : ''}
+                {postUrl && (
+                  <>
+                    {' '}
+                    ·{' '}
+                    <a
+                      href={postUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ textDecoration: 'underline', fontWeight: 700 }}
+                    >
+                      เปิดดูโพสต์บน Facebook ↗
+                    </a>
+                  </>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="fb-confirm-button"
+              onClick={confirmPublish}
+              disabled={busy || status === 'success' || !caption.trim()}
+            >
+              {status === 'publishing'
+                ? 'กำลังโพสต์ลง Facebook…'
+                : status === 'success'
+                  ? '✓ โพสต์แล้ว (Published)'
+                  : imageFile
+                    ? 'Confirm & Publish (โพสต์รูปภาพ + ข้อความ)'
+                    : 'Confirm & Publish (โพสต์ข้อความ)'}
+            </button>
+
+            <small className="fb-caption-note">
+              ข้อความและรูปที่เลือกใช้สำหรับโพสต์ลง Facebook เท่านั้น ไม่แก้ข้อมูลต้นฉบับในฐานข้อมูล
+            </small>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

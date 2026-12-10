@@ -9,36 +9,65 @@ import {
   parseAffectedTickers,
 } from '@/lib/market/types';
 
+export type ClaimPublishResult =
+  | { status: 'not_found' }
+  | { status: 'already_posted'; article: MarketArticle }
+  | { status: 'in_progress'; article: MarketArticle }
+  | { status: 'schema_missing'; error: string }
+  | { status: 'claimed'; article: MarketArticle };
+
 export interface MarketProvider {
   list(f: MarketFilters): Promise<MarketPageResult>;
   stats(): Promise<MarketStats>;
+  get(id: string): Promise<MarketArticle | null>;
+  claimFacebookPublish(id: string): Promise<ClaimPublishResult>;
+  markFacebookPublished(id: string, postId: string): Promise<MarketArticle | null>;
+  markFacebookFailed(id: string, errorMessage: string): Promise<MarketArticle | null>;
 }
 
-const MARKET_ARTICLE_SQL = [
-  'id',
-  'url_hash',
-  'canonical_url',
-  'raw_url',
-  'title',
-  'content',
-  'creator',
-  'pub_date',
-  'source',
-  'category',
-  'region',
-  'language',
-  'fetched_at',
-  'created_at',
-  'ai_title',
-  'ai_short_summary_2_sentences',
-  'ai_full_summary',
-  'affected_tickers',
-  'market_impact',
-  'ai_impact_reason',
-  'status',
-  'retry_count',
-  'last_error',
-].join(',');
+function normalizeMarketRow(raw: Record<string, unknown>): MarketArticle {
+  return {
+    id: (raw.id as string | number) ?? '',
+    url_hash: (raw.url_hash as string | null) ?? null,
+    canonical_url: (raw.canonical_url as string | null) ?? null,
+    raw_url: (raw.raw_url as string | null) ?? null,
+    title: (raw.title as string | null) ?? null,
+    content: (raw.content as string | null) ?? null,
+    creator: (raw.creator as string | null) ?? null,
+    pub_date:
+      raw.pub_date instanceof Date
+        ? raw.pub_date.toISOString()
+        : ((raw.pub_date as string | null) ?? null),
+    source: (raw.source as string | null) ?? null,
+    category: (raw.category as string | null) ?? null,
+    region: (raw.region as string | null) ?? null,
+    language: (raw.language as string | null) ?? null,
+    fetched_at:
+      raw.fetched_at instanceof Date
+        ? raw.fetched_at.toISOString()
+        : ((raw.fetched_at as string | null) ?? null),
+    created_at:
+      raw.created_at instanceof Date
+        ? raw.created_at.toISOString()
+        : ((raw.created_at as string | null) ?? null),
+    ai_title: (raw.ai_title as string | null) ?? null,
+    ai_short_summary_2_sentences: (raw.ai_short_summary_2_sentences as string | null) ?? null,
+    ai_full_summary: (raw.ai_full_summary as string | null) ?? null,
+    affected_tickers: (raw.affected_tickers as string | null) ?? null,
+    market_impact: (raw.market_impact as string | null) ?? null,
+    ai_impact_reason: (raw.ai_impact_reason as string | null) ?? null,
+    status: (raw.status as string | null) ?? null,
+    retry_count: typeof raw.retry_count === 'number' ? raw.retry_count : Number(raw.retry_count ?? 0),
+    last_error: (raw.last_error as string | null) ?? null,
+    fb_status: (raw.fb_status as string | null) ?? null,
+    fb_post_id: (raw.fb_post_id as string | null) ?? null,
+    fb_posted_at:
+      raw.fb_posted_at instanceof Date
+        ? raw.fb_posted_at.toISOString()
+        : ((raw.fb_posted_at as string | null) ?? null),
+    fb_error: (raw.fb_error as string | null) ?? null,
+  };
+}
 
 function matchesMock(a: MarketArticle, f: MarketFilters): boolean {
   if (f.status && f.status !== 'all' && (a.status || '') !== f.status) return false;
@@ -131,12 +160,44 @@ class MockMarketProvider implements MarketProvider {
       sources: [...sourcesSet].sort(),
     };
   }
+
+  async get(id: string): Promise<MarketArticle | null> {
+    return mockMarketArticles.find((a) => String(a.id) === id) ?? null;
+  }
+
+  async claimFacebookPublish(id: string): Promise<ClaimPublishResult> {
+    const article = mockMarketArticles.find((a) => String(a.id) === id);
+    if (!article) return { status: 'not_found' };
+    if (article.fb_post_id?.trim() || article.fb_status === 'posted') {
+      return { status: 'already_posted', article };
+    }
+    if (article.fb_status === 'publishing') {
+      return { status: 'in_progress', article };
+    }
+    article.fb_status = 'publishing';
+    article.fb_error = null;
+    return { status: 'claimed', article };
+  }
+
+  async markFacebookPublished(id: string, postId: string): Promise<MarketArticle | null> {
+    const article = mockMarketArticles.find((a) => String(a.id) === id);
+    if (!article) return null;
+    article.fb_status = 'posted';
+    article.fb_post_id = postId;
+    article.fb_posted_at = new Date().toISOString();
+    article.fb_error = null;
+    return article;
+  }
+
+  async markFacebookFailed(id: string, errorMessage: string): Promise<MarketArticle | null> {
+    const article = mockMarketArticles.find((a) => String(a.id) === id);
+    if (!article) return null;
+    article.fb_status = 'failed';
+    article.fb_error = errorMessage.slice(0, 500);
+    return article;
+  }
 }
 
-/**
- * Read-Only PostgreSQL provider for `market_news_articles`.
- * Strictly executes SELECT statements only.
- */
 class PostgresMarketProvider implements MarketProvider {
   async list(f: MarketFilters): Promise<MarketPageResult> {
     const params: unknown[] = [];
@@ -201,8 +262,9 @@ class PostgresMarketProvider implements MarketProvider {
     const total = Number(countRes.rows[0]?.n || 0);
 
     const offset = (f.page - 1) * f.pageSize;
+    // Using SELECT * ensures backward compatibility even before optional fb_* columns are added.
     const rowsRes = await pool.query(
-      `SELECT ${MARKET_ARTICLE_SQL}
+      `SELECT *
        FROM market_news_articles
        ${whereSql}
        ORDER BY pub_date DESC NULLS LAST, created_at DESC NULLS LAST, id DESC
@@ -211,7 +273,7 @@ class PostgresMarketProvider implements MarketProvider {
     );
 
     return {
-      items: rowsRes.rows as MarketArticle[],
+      items: rowsRes.rows.map((r) => normalizeMarketRow(r as Record<string, unknown>)),
       page: f.page,
       pageSize: f.pageSize,
       total,
@@ -288,6 +350,80 @@ class PostgresMarketProvider implements MarketProvider {
       sources: sourcesRes.rows.map((r) => String(r.v)),
     };
   }
+
+  async get(id: string): Promise<MarketArticle | null> {
+    const res = await getPool().query(
+      `SELECT * FROM market_news_articles WHERE id::text = $1 LIMIT 1`,
+      [id],
+    );
+    return res.rows[0] ? normalizeMarketRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  async claimFacebookPublish(id: string): Promise<ClaimPublishResult> {
+    const pool = getPool();
+    try {
+      const claimRes = await pool.query(
+        `UPDATE market_news_articles
+         SET fb_status = 'publishing', fb_error = NULL
+         WHERE id::text = $1
+           AND (fb_post_id IS NULL OR BTRIM(fb_post_id) = '')
+           AND COALESCE(fb_status, '') <> 'publishing'
+         RETURNING *`,
+        [id],
+      );
+
+      if (claimRes.rows[0]) {
+        return {
+          status: 'claimed',
+          article: normalizeMarketRow(claimRes.rows[0] as Record<string, unknown>),
+        };
+      }
+
+      const existing = await this.get(id);
+      if (!existing) return { status: 'not_found' };
+      if (existing.fb_post_id?.trim() || existing.fb_status === 'posted') {
+        return { status: 'already_posted', article: existing };
+      }
+      return { status: 'in_progress', article: existing };
+    } catch (err) {
+      const pgCode =
+        err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      if (pgCode === '42703') {
+        return {
+          status: 'schema_missing',
+          error:
+            'ตาราง market_news_articles ยังไม่มีคอลัมน์ fb_status / fb_post_id / fb_posted_at / fb_error กรุณารันคำสั่ง ALTER TABLE ก่อนโพสต์',
+        };
+      }
+      throw err;
+    }
+  }
+
+  async markFacebookPublished(id: string, postId: string): Promise<MarketArticle | null> {
+    const res = await getPool().query(
+      `UPDATE market_news_articles
+       SET fb_status = 'posted',
+           fb_post_id = $2,
+           fb_posted_at = NOW(),
+           fb_error = NULL
+       WHERE id::text = $1
+       RETURNING *`,
+      [id, postId],
+    );
+    return res.rows[0] ? normalizeMarketRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  async markFacebookFailed(id: string, errorMessage: string): Promise<MarketArticle | null> {
+    const res = await getPool().query(
+      `UPDATE market_news_articles
+       SET fb_status = 'failed',
+           fb_error = $2
+       WHERE id::text = $1
+       RETURNING *`,
+      [id, errorMessage.slice(0, 500)],
+    );
+    return res.rows[0] ? normalizeMarketRow(res.rows[0] as Record<string, unknown>) : null;
+  }
 }
 
 let provider: MarketProvider | undefined;
@@ -297,4 +433,3 @@ export function marketProvider(): MarketProvider {
   }
   return provider;
 }
-
