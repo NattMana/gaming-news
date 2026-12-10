@@ -279,7 +279,7 @@ export default function MarketGraphicEditor({
           ref={iframeRef}
           className="graphic-frame"
           title="US Market news graphic editor"
-          src={`${BASE_PATH}/fb/index.html?${query.toString()}`}
+          src={`${BASE_PATH}/fb-market/index.html?${query.toString()}`}
           onLoad={() => setFrameReady(true)}
         />
         {status === 'error' && view === 'editor' && <div className="fb-editor-error">{error}</div>}
