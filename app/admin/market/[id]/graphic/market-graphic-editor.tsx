@@ -1,7 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import {
+  fetchArticleOgImage,
+  generateStockCardImage,
+  resolveAutoMarketImage,
+} from '@/lib/market/auto-graphic';
 import { formatMarketFacebookMessage } from '@/lib/market/facebook-template';
 import { buildFacebookPostUrl, type MarketArticle } from '@/lib/market/types';
 
@@ -15,6 +20,7 @@ type GraphicMessage = {
   requestId?: unknown;
   blob?: unknown;
   error?: unknown;
+  hasExistingImage?: unknown;
 };
 
 export default function MarketGraphicEditor({
@@ -48,6 +54,7 @@ export default function MarketGraphicEditor({
   const [status, setStatus] = useState<PublishStatus>('idle');
   const [error, setError] = useState('');
   const [postId, setPostId] = useState(article.fb_post_id || '');
+  const [autoBusy, setAutoBusy] = useState(false);
   const isRepost = Boolean(alreadyPostedInitially || postId);
 
   const title = (article.ai_title ?? article.title)?.trim() || 'ข่าวไม่มีหัวข้อ';
@@ -86,12 +93,63 @@ export default function MarketGraphicEditor({
     return () => URL.revokeObjectURL(url);
   }, [png]);
 
+  const injectStudioHero = useCallback(
+    async (mode: 'auto' | 'og' | 'stock-card', onlyIfEmpty: boolean) => {
+      const target = iframeRef.current?.contentWindow;
+      if (!target) return;
+      setAutoBusy(true);
+      setError('');
+      try {
+        let dataUrl = '';
+        if (mode === 'og') {
+          const og = await fetchArticleOgImage(article, BASE_PATH);
+          if (og) {
+            dataUrl = og.dataUrl;
+          } else {
+            const fallback = await generateStockCardImage(article, BASE_PATH, {
+              includeHeadlinePanel: false,
+            });
+            dataUrl = fallback.dataUrl;
+          }
+        } else if (mode === 'stock-card') {
+          const card = await generateStockCardImage(article, BASE_PATH, {
+            includeHeadlinePanel: false,
+          });
+          dataUrl = card.dataUrl;
+        } else {
+          const resolved = await resolveAutoMarketImage(article, BASE_PATH, {
+            includeHeadlinePanel: false,
+          });
+          dataUrl = resolved.dataUrl;
+        }
+        if (dataUrl) {
+          target.postMessage(
+            { type: 'SET_MARKET_HERO_IMAGE', dataUrl, onlyIfEmpty },
+            window.location.origin,
+          );
+        }
+      } catch {
+      } finally {
+        setAutoBusy(false);
+      }
+    },
+    [article],
+  );
+
   useEffect(() => {
     const receiveExport = (event: MessageEvent<GraphicMessage>) => {
       const iframe = iframeRef.current;
       if (!iframe?.contentWindow || event.source !== iframe.contentWindow) return;
       if (event.origin !== window.location.origin) return;
       const message = event.data;
+
+      if (message?.type === 'MARKET_STUDIO_READY') {
+        if (!message.hasExistingImage) {
+          injectStudioHero('auto', true);
+        }
+        return;
+      }
+
       const pending = pendingExport.current;
       if (!pending || message?.requestId !== pending.requestId) return;
       if (
@@ -129,7 +187,7 @@ export default function MarketGraphicEditor({
       window.removeEventListener('message', receiveExport);
       if (pendingExport.current) window.clearTimeout(pendingExport.current.timeout);
     };
-  }, []);
+  }, [injectStudioHero]);
 
   function requestLatestPng() {
     const target = iframeRef.current?.contentWindow;
@@ -243,39 +301,61 @@ export default function MarketGraphicEditor({
             ← กลับหน้า US Market
           </Link>
           <span className="graphic-news-title">{title}</span>
-          {postId && (
-            <span className="market-fb-posted-badge" style={{ marginLeft: 'auto' }}>
-              ✓ โพสต์แล้ว
-              {postUrl && (
-                <>
-                  {' '}
-                  ·{' '}
-                  <a
-                    href={postUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ textDecoration: 'underline' }}
-                  >
-                    ดูโพสต์ ↗
-                  </a>
-                </>
-              )}
-            </span>
-          )}
-          <button
-            className="fb-publish-trigger"
-            type="button"
-            style={postId ? { marginLeft: 8 } : undefined}
-            onClick={requestLatestPng}
-            disabled={busy || !frameReady}
-          >
-            {status === 'exporting'
-              ? 'กำลังเตรียมรูป…'
-              : postId
-                ? '↻ โพสต์อีกครั้ง'
-                : 'Publish to Facebook'}
-          </button>
-          <span className="graphic-source" style={{ marginLeft: 12 }}>
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="fb-secondary-button"
+              style={{ marginTop: 0, padding: '6px 10px', fontSize: 11 }}
+              disabled={busy || autoBusy || !frameReady}
+              onClick={() => injectStudioHero('og', false)}
+              title="ดึงภาพปกจากลิงก์ข่าวต้นฉบับ (og:image)"
+            >
+              {autoBusy ? 'กำลังดึงรูป…' : '📰 รูปต้นฉบับ'}
+            </button>
+            <button
+              type="button"
+              className="fb-secondary-button"
+              style={{ marginTop: 0, padding: '6px 10px', fontSize: 11 }}
+              disabled={busy || autoBusy || !frameReady}
+              onClick={() => injectStudioHero('stock-card', false)}
+              title="สร้างภาพพื้นหลังธีมหุ้นและโลโก้ Ticker อัตโนมัติ"
+            >
+              📊 กราฟิกโลโก้หุ้น
+            </button>
+            {postId && (
+              <span className="market-fb-posted-badge">
+                ✓ โพสต์แล้ว
+                {postUrl && (
+                  <>
+                    {' '}
+                    ·{' '}
+                    <a
+                      href={postUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ textDecoration: 'underline' }}
+                    >
+                      ดูโพสต์ ↗
+                    </a>
+                  </>
+                )}
+              </span>
+            )}
+            <button
+              className="fb-publish-trigger"
+              type="button"
+              style={{ marginLeft: 0 }}
+              onClick={requestLatestPng}
+              disabled={busy || !frameReady}
+            >
+              {status === 'exporting'
+                ? 'กำลังเตรียมรูป…'
+                : postId
+                  ? '↻ โพสต์อีกครั้ง'
+                  : 'Publish to Facebook'}
+            </button>
+          </div>
+          <span className="graphic-source" style={{ marginLeft: 10 }}>
             US Market Graphic Studio
           </span>
         </div>

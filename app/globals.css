@@ -1704,3 +1704,10 @@ body {
   font-size: 12px;
   line-height: 1.55;
 }
+
+
+.market-fb-upload-btn.active {
+  background: linear-gradient(100deg, #eacfe0, #c7e0f0);
+  border-color: #9fb8df;
+  color: #1f2d4a;
+}

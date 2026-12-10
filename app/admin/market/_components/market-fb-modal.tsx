@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import {
+  fetchArticleOgImage,
+  generateStockCardImage,
+  resolveAutoMarketImage,
+} from '@/lib/market/auto-graphic';
 import { formatMarketFacebookMessage } from '@/lib/market/facebook-template';
 import { buildFacebookPostUrl, type MarketArticle } from '@/lib/market/types';
 
@@ -10,6 +15,7 @@ const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const ALLOWED_MIME = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
 type PublishState = 'idle' | 'publishing' | 'success' | 'error';
+type ImageOriginTag = 'none' | 'og' | 'stock-card' | 'manual';
 
 export type PublishedPayload = {
   postId: string;
@@ -32,12 +38,16 @@ export function MarketFacebookModal({
   const defaultCaption = useMemo(() => formatMarketFacebookMessage(article), [article]);
   const storageKey = `market-fb-publish-v2:${String(article.id)}:caption`;
   const publishingRef = useRef(false);
+  const userModifiedImageRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [caption, setCaption] = useState(defaultCaption);
   const [restored, setRestored] = useState(false);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imageUrl, setImageUrl] = useState('');
+  const [imageOrigin, setImageOrigin] = useState<ImageOriginTag>('none');
+  const [autoLoading, setAutoLoading] = useState(true);
+  const [autoNotice, setAutoNotice] = useState('');
   const [dragOver, setDragOver] = useState(false);
   const [status, setStatus] = useState<PublishState>('idle');
   const [error, setError] = useState('');
@@ -79,6 +89,73 @@ export function MarketFacebookModal({
     return () => URL.revokeObjectURL(url);
   }, [imageFile]);
 
+  // Automatically attach relevant image (og:image -> fallback to Stock Logo Card) when modal opens
+  useEffect(() => {
+    let cancelled = false;
+    userModifiedImageRef.current = false;
+    setAutoLoading(true);
+    setAutoNotice('');
+
+    resolveAutoMarketImage(article, API_BASE, { includeHeadlinePanel: true })
+      .then((res) => {
+        if (cancelled || userModifiedImageRef.current) return;
+        setImageFile(res.file);
+        setImageOrigin(res.source);
+        setAutoNotice(
+          res.source === 'og'
+            ? 'ดึงภาพปกจากเว็บข่าวต้นฉบับอัตโนมัติแล้ว'
+            : 'สร้างภาพกราฟิกโลโก้หุ้นอัตโนมัติแล้ว (เว็บต้นทางไม่เปิดให้ดึงรูปปก)',
+        );
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setAutoLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [article]);
+
+  const loadSpecificAutoImage = useCallback(
+    async (target: 'og' | 'stock-card') => {
+      if (busy || status === 'success') return;
+      userModifiedImageRef.current = true;
+      setAutoLoading(true);
+      setAutoNotice('');
+      setError('');
+      try {
+        if (target === 'og') {
+          const og = await fetchArticleOgImage(article, API_BASE);
+          if (og) {
+            setImageFile(og.file);
+            setImageOrigin('og');
+            setAutoNotice('ดึงภาพปกจากเว็บข่าวต้นฉบับสำเร็จ');
+          } else {
+            const fallback = await generateStockCardImage(article, API_BASE, {
+              includeHeadlinePanel: true,
+            });
+            setImageFile(fallback.file);
+            setImageOrigin('stock-card');
+            setAutoNotice('เว็บข่าวต้นทางบล็อก/ไม่มีรูปปก จึงสร้างกราฟิกโลโก้หุ้นให้แทน');
+          }
+        } else {
+          const card = await generateStockCardImage(article, API_BASE, {
+            includeHeadlinePanel: true,
+          });
+          setImageFile(card.file);
+          setImageOrigin('stock-card');
+          setAutoNotice('สร้างภาพกราฟิกโลโก้หุ้นและพาดหัวข่าวเรียบร้อย');
+        }
+      } catch {
+        setError('ไม่สามารถสร้างรูปภาพอัตโนมัติได้ กรุณาลองเลือกไฟล์ภาพเอง');
+      } finally {
+        setAutoLoading(false);
+      }
+    },
+    [article, busy, status],
+  );
+
   const applySelectedImage = useCallback((file: File | null | undefined) => {
     if (!file) return;
     if (!ALLOWED_MIME.includes(file.type)) {
@@ -91,9 +168,12 @@ export function MarketFacebookModal({
       setStatus('error');
       return;
     }
+    userModifiedImageRef.current = true;
     setError('');
+    setAutoNotice('');
     setStatus((prev) => (prev === 'error' ? 'idle' : prev));
     setImageFile(file);
+    setImageOrigin('manual');
   }, []);
 
   useEffect(() => {
@@ -220,7 +300,7 @@ export function MarketFacebookModal({
             <div className="fb-preview-eyebrow">FACEBOOK · PREVIEW &amp; EDIT (US MARKET)</div>
             <h2 id="market-fb-modal-title">{headline}</h2>
             <p>
-              แนบรูปภาพ (หรือกด Ctrl+V วางภาพกราฟ/สกรีนช็อต) หรือเปิด Graphic Studio แต่งแบนเนอร์ก่อนโพสต์ได้ทันที
+              ระบบใส่รูปข่าวให้อัตโนมัติแล้ว — สลับระหว่างรูปต้นฉบับข่าว / กราฟิกโลโก้หุ้น หรือวางรูปเอง (Ctrl+V) ได้ตามต้องการ
             </p>
           </div>
           <button
@@ -235,11 +315,17 @@ export function MarketFacebookModal({
         </header>
 
         <div className="market-fb-dialog-grid">
-          {/* Left: Image Upload + Live Facebook Post Preview */}
+          {/* Left: Auto Image Switcher + Live Facebook Post Preview */}
           <section className="fb-preview-card">
             <div className="fb-card-heading">
               <h2>รูปภาพ &amp; ตัวอย่างโพสต์</h2>
-              <span>{imageFile ? 'Photo Post (รูป + ข้อความ)' : 'Feed Post (ข้อความ)'}</span>
+              <span>
+                {autoLoading
+                  ? '✨ กำลังโหลดรูปอัตโนมัติ…'
+                  : imageFile
+                    ? 'Photo Post (รูป + ข้อความ)'
+                    : 'Feed Post (ข้อความล้วน)'}
+              </span>
             </div>
 
             <div
@@ -270,30 +356,55 @@ export function MarketFacebookModal({
               <div className="market-fb-dropzone-actions">
                 <button
                   type="button"
-                  className="market-fb-upload-btn"
+                  className={`market-fb-upload-btn ${imageOrigin === 'og' ? 'active' : ''}`}
+                  disabled={busy || autoLoading || status === 'success'}
+                  onClick={() => loadSpecificAutoImage('og')}
+                >
+                  📰 รูปต้นฉบับข่าว
+                </button>
+                <button
+                  type="button"
+                  className={`market-fb-upload-btn ${imageOrigin === 'stock-card' ? 'active' : ''}`}
+                  disabled={busy || autoLoading || status === 'success'}
+                  onClick={() => loadSpecificAutoImage('stock-card')}
+                >
+                  📊 กราฟิกโลโก้หุ้น
+                </button>
+                <button
+                  type="button"
+                  className={`market-fb-upload-btn ${imageOrigin === 'manual' ? 'active' : ''}`}
                   disabled={busy || status === 'success'}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  ＋ {imageFile ? 'เปลี่ยนรูปภาพ' : 'แนบรูปภาพประกอบโพสต์'}
+                  ＋ เลือกรูปเอง
                 </button>
                 <Link href={graphicHref} className="market-fb-studio-link">
-                  🎨 แต่งภาพใน Graphic Studio ↗
+                  🎨 แต่งใน Studio ↗
                 </Link>
                 {imageFile && (
                   <button
                     type="button"
                     className="market-fb-remove-img"
                     disabled={busy || status === 'success'}
-                    onClick={() => setImageFile(null)}
+                    onClick={() => {
+                      userModifiedImageRef.current = true;
+                      setImageFile(null);
+                      setImageOrigin('none');
+                      setAutoNotice('นำรูปออกแล้ว (จะโพสต์เฉพาะข้อความ)');
+                    }}
                   >
                     ✕ นำรูปออก
                   </button>
                 )}
               </div>
               <small className="market-fb-drop-hint">
-                {imageFile
-                  ? `ไฟล์ที่แนบ: ${imageFile.name || 'clipboard-image.png'} (${(imageFile.size / 1024).toFixed(0)} KB)`
-                  : 'ลากไฟล์ภาพมาวางที่นี่ หรือกด Ctrl+V เพื่อวางรูปจากคลิปบอร์ด (PNG, JPG, WEBP ไม่เกิน 10 MB · ไม่ใส่รูปก็โพสต์เฉพาะข้อความได้)'}
+                {autoLoading
+                  ? 'กำลังดึงรูปปกข่าว / สร้างภาพกราฟิกหุ้นอัตโนมัติ…'
+                  : autoNotice
+                    ? `${autoNotice} · ลากรูปใหม่มาวางหรือกด Ctrl+V เพื่อเปลี่ยนได้`
+                    : imageFile
+                      ? `ไฟล์ที่แนบ: ${imageFile.name} (${(imageFile.size / 1024).toFixed(0)} KB)`
+                      : 'ลากไฟล์ภาพมาวาง หรือกด Ctrl+V เพื่อวางรูปจากคลิปบอร์ด'}
               </small>
             </div>
 
@@ -392,19 +503,21 @@ export function MarketFacebookModal({
               type="button"
               className="fb-confirm-button"
               onClick={confirmPublish}
-              disabled={busy || status === 'success' || !caption.trim()}
+              disabled={busy || autoLoading || status === 'success' || !caption.trim()}
             >
               {status === 'publishing'
                 ? 'กำลังโพสต์ลง Facebook…'
-                : status === 'success'
-                  ? '✓ โพสต์แล้ว (Published)'
-                  : isRepost
-                    ? imageFile
-                      ? 'Confirm & Repost (ยืนยันโพสต์รูป + ข้อความซ้ำ)'
-                      : 'Confirm & Repost (ยืนยันโพสต์ข้อความซ้ำ)'
-                    : imageFile
-                      ? 'Confirm & Publish (โพสต์รูปภาพ + ข้อความ)'
-                      : 'Confirm & Publish (โพสต์ข้อความ)'}
+                : autoLoading
+                  ? 'กำลังเตรียมรูปอัตโนมัติ…'
+                  : status === 'success'
+                    ? '✓ โพสต์แล้ว (Published)'
+                    : isRepost
+                      ? imageFile
+                        ? 'Confirm & Repost (ยืนยันโพสต์รูป + ข้อความซ้ำ)'
+                        : 'Confirm & Repost (ยืนยันโพสต์ข้อความซ้ำ)'
+                      : imageFile
+                        ? 'Confirm & Publish (โพสต์รูปภาพ + ข้อความ)'
+                        : 'Confirm & Publish (โพสต์ข้อความ)'}
             </button>
 
             {status === 'success' && (
