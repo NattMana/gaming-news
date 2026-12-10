@@ -20,6 +20,12 @@ const schema = z.object({
     .default('')
     .transform((v) => v.trim().toLowerCase())
     .refine((v) => ['', 'high', 'medium', 'low'].includes(v)),
+  fbPosted: z
+    .string()
+    .max(20)
+    .default('')
+    .transform((v) => v.trim().toLowerCase())
+    .refine((v) => ['', 'posted', 'unposted'].includes(v)),
   category: z.string().max(120).default(''),
   source: z.string().max(120).default(''),
   ticker: z.string().max(40).default(''),

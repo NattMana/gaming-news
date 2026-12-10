@@ -18,6 +18,7 @@ type UIFilters = {
   page: number;
   pageSize: number;
   impact: '' | 'high' | 'medium' | 'low';
+  fbPosted: '' | 'posted' | 'unposted';
   category: string;
   source: string;
   ticker: string;
@@ -28,6 +29,7 @@ const initialFilters: UIFilters = {
   page: 1,
   pageSize: 20,
   impact: '',
+  fbPosted: '',
   category: '',
   source: '',
   ticker: '',
@@ -42,6 +44,7 @@ function buildQuery(f: UIFilters): string {
   if (f.page > 1) p.set('page', String(f.page));
   if (f.pageSize !== 20) p.set('pageSize', String(f.pageSize));
   if (f.impact) p.set('impact', f.impact);
+  if (f.fbPosted) p.set('fbPosted', f.fbPosted);
   if (f.category) p.set('category', f.category);
   if (f.source) p.set('source', f.source);
   if (f.ticker) p.set('ticker', f.ticker);
@@ -291,11 +294,15 @@ export default function USMarketPage() {
     const rawImpact = (p.get('impact') || '').toLowerCase();
     const validImpact: UIFilters['impact'] =
       rawImpact === 'high' || rawImpact === 'medium' || rawImpact === 'low' ? rawImpact : '';
+    const rawFbPosted = (p.get('fbPosted') || '').toLowerCase();
+    const validFbPosted: UIFilters['fbPosted'] =
+      rawFbPosted === 'posted' || rawFbPosted === 'unposted' ? rawFbPosted : '';
     const rawSize = Number(p.get('pageSize'));
     setFilters({
       page: Math.max(1, Number(p.get('page')) || 1),
       pageSize: [10, 20, 25, 50].includes(rawSize) ? rawSize : 20,
       impact: validImpact,
+      fbPosted: validFbPosted,
       category: p.get('category') || '',
       source: p.get('source') || '',
       ticker: (p.get('ticker') || '').toUpperCase(),
@@ -370,12 +377,18 @@ export default function USMarketPage() {
       });
       setToast('เผยแพร่ข่าวลง Facebook Page สำเร็จ');
       window.setTimeout(() => setToast(''), 3500);
+      loadStats();
     },
-    [],
+    [loadStats],
   );
 
   const hasActiveFilters = Boolean(
-    filters.impact || filters.category || filters.source || filters.ticker || filters.q.trim(),
+    filters.impact ||
+      filters.fbPosted ||
+      filters.category ||
+      filters.source ||
+      filters.ticker ||
+      filters.q.trim(),
   );
 
   const currentBackHref = (() => {
@@ -464,15 +477,7 @@ export default function USMarketPage() {
               ) : (
                 stats.trendingTickers.map(({ ticker, count }) => {
                   const active = filters.ticker.toUpperCase() === ticker;
-                  const currentBackHref = (() => {
-    const q = buildQuery(filters);
-    return `/admin/market${q ? `?${q}` : ''}`;
-  })();
-
-  const makeGraphicHref = (a: MarketArticle) =>
-    `/admin/market/${encodeURIComponent(String(a.id))}/graphic?back=${encodeURIComponent(currentBackHref)}`;
-
-  return (
+                  return (
                     <button
                       key={ticker}
                       type="button"
@@ -526,6 +531,31 @@ export default function USMarketPage() {
                   type="button"
                   className={`market-impact-btn ${filters.impact === val ? 'active' : ''}`}
                   onClick={() => patch('impact', val)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="market-impact-filter" role="group" aria-label="กรองสถานะการโพสต์ Facebook">
+              {(
+                [
+                  ['', 'FB: ทั้งหมด'],
+                  [
+                    'unposted',
+                    `⏳ ยังไม่โพสต์${stats?.fbCounts ? ` (${stats.fbCounts.unposted})` : ''}`,
+                  ],
+                  [
+                    'posted',
+                    `✓ โพสต์แล้ว${stats?.fbCounts ? ` (${stats.fbCounts.posted})` : ''}`,
+                  ],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val || 'fb-all'}
+                  type="button"
+                  className={`market-impact-btn ${filters.fbPosted === val ? 'active' : ''}`}
+                  onClick={() => patch('fbPosted', val)}
                 >
                   {label}
                 </button>

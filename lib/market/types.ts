@@ -37,6 +37,7 @@ export type MarketFilters = {
   pageSize: number;
   status: string;
   impact: string;
+  fbPosted: string;
   category: string;
   source: string;
   ticker: string;
@@ -70,6 +71,10 @@ export type MarketStats = {
   highImpact24h: number;
   trendingTickers: TrendingTicker[];
   statusCounts: MarketStatusCounts;
+  fbCounts?: {
+    posted: number;
+    unposted: number;
+  };
   categories: string[];
   sources: string[];
   fbPageName?: string;

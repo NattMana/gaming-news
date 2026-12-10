@@ -74,6 +74,11 @@ function matchesMock(a: MarketArticle, f: MarketFilters): boolean {
   if (f.impact && (a.market_impact || '').trim().toLowerCase() !== f.impact.toLowerCase()) {
     return false;
   }
+  if (f.fbPosted) {
+    const isPosted = Boolean(a.fb_post_id?.trim() || a.fb_status === 'posted');
+    if (f.fbPosted === 'posted' && !isPosted) return false;
+    if (f.fbPosted === 'unposted' && isPosted) return false;
+  }
   if (f.category && (a.category || '').trim() !== f.category) return false;
   if (f.source && (a.source || '').trim() !== f.source) return false;
   if (f.ticker) {
@@ -126,6 +131,8 @@ class MockMarketProvider implements MarketProvider {
     const categoriesSet = new Set<string>();
     const sourcesSet = new Set<string>();
     let highImpact24h = 0;
+    let fbPosted = 0;
+    let fbUnposted = 0;
 
     for (const a of mockMarketArticles) {
       const st = (a.status || '').trim().toLowerCase();
@@ -133,6 +140,9 @@ class MockMarketProvider implements MarketProvider {
         statusCounts[st as keyof typeof statusCounts] += 1;
       }
       if (st === 'sent') {
+        const isPosted = Boolean(a.fb_post_id?.trim() || a.fb_status === 'posted');
+        if (isPosted) fbPosted += 1;
+        else fbUnposted += 1;
         const ts = a.pub_date ? new Date(a.pub_date).getTime() : 0;
         if ((a.market_impact || '').trim().toLowerCase() === 'high' && ts >= cutoff) {
           highImpact24h += 1;
@@ -156,6 +166,7 @@ class MockMarketProvider implements MarketProvider {
       highImpact24h,
       trendingTickers,
       statusCounts,
+      fbCounts: { posted: fbPosted, unposted: fbUnposted },
       categories: [...categoriesSet].sort(),
       sources: [...sourcesSet].sort(),
     };
@@ -199,6 +210,23 @@ class MockMarketProvider implements MarketProvider {
 }
 
 class PostgresMarketProvider implements MarketProvider {
+  private fbColsReady = false;
+
+  private async hasFbColumns(): Promise<boolean> {
+    if (this.fbColsReady) return true;
+    const res = await getPool().query(
+      `SELECT COUNT(*)::int AS n
+       FROM information_schema.columns
+       WHERE table_schema = current_schema()
+         AND table_name = 'market_news_articles'
+         AND column_name IN ('fb_status', 'fb_post_id')`,
+    );
+    if (Number(res.rows[0]?.n || 0) >= 2) {
+      this.fbColsReady = true;
+    }
+    return this.fbColsReady;
+  }
+
   async list(f: MarketFilters): Promise<MarketPageResult> {
     const params: unknown[] = [];
     const whereParts: string[] = [];
@@ -211,6 +239,23 @@ class PostgresMarketProvider implements MarketProvider {
     if (f.impact) {
       params.push(f.impact.toLowerCase());
       whereParts.push(`LOWER(BTRIM(market_impact)) = $${params.length}`);
+    }
+
+    if (f.fbPosted === 'posted' || f.fbPosted === 'unposted') {
+      const hasCols = await this.hasFbColumns();
+      if (hasCols) {
+        if (f.fbPosted === 'posted') {
+          whereParts.push(
+            `((fb_post_id IS NOT NULL AND BTRIM(fb_post_id) <> '') OR fb_status = 'posted')`,
+          );
+        } else {
+          whereParts.push(
+            `((fb_post_id IS NULL OR BTRIM(fb_post_id) = '') AND COALESCE(fb_status, '') <> 'posted')`,
+          );
+        }
+      } else if (f.fbPosted === 'posted') {
+        whereParts.push('FALSE');
+      }
     }
 
     if (f.category) {
@@ -283,8 +328,9 @@ class PostgresMarketProvider implements MarketProvider {
 
   async stats(): Promise<MarketStats> {
     const pool = getPool();
+    const hasCols = await this.hasFbColumns();
 
-    const [summaryRes, tickersRes, categoriesRes, sourcesRes] = await Promise.all([
+    const [summaryRes, fbCountRes, tickersRes, categoriesRes, sourcesRes] = await Promise.all([
       pool.query(`
         SELECT
           COUNT(*) FILTER (WHERE status = 'sent')::int AS total_sent,
@@ -301,6 +347,21 @@ class PostgresMarketProvider implements MarketProvider {
           COUNT(*) FILTER (WHERE status = 'failed')::int AS status_failed
         FROM market_news_articles
       `),
+      hasCols
+        ? pool.query(`
+            SELECT
+              COUNT(*) FILTER (
+                WHERE status = 'sent'
+                  AND ((fb_post_id IS NOT NULL AND BTRIM(fb_post_id) <> '') OR fb_status = 'posted')
+              )::int AS fb_posted,
+              COUNT(*) FILTER (
+                WHERE status = 'sent'
+                  AND (fb_post_id IS NULL OR BTRIM(fb_post_id) = '')
+                  AND COALESCE(fb_status, '') <> 'posted'
+              )::int AS fb_unposted
+            FROM market_news_articles
+          `)
+        : Promise.resolve({ rows: [] as Record<string, unknown>[] }),
       pool.query(`
         SELECT
           UPPER(LTRIM(BTRIM(tok), '$')) AS ticker,
@@ -330,9 +391,20 @@ class PostgresMarketProvider implements MarketProvider {
     ]);
 
     const row = summaryRes.rows[0] || {};
+    const totalSent = Number(row.total_sent || 0);
+    const fbRow = fbCountRes.rows[0];
+    const fbCounts = fbRow
+      ? {
+          posted: Number(fbRow.fb_posted || 0),
+          unposted: Number(fbRow.fb_unposted || 0),
+        }
+      : {
+          posted: 0,
+          unposted: totalSent,
+        };
 
     return {
-      totalSent: Number(row.total_sent || 0),
+      totalSent,
       totalAll: Number(row.total_all || 0),
       highImpact24h: Number(row.high_impact_24h || 0),
       trendingTickers: tickersRes.rows.map((r) => ({
@@ -346,6 +418,7 @@ class PostgresMarketProvider implements MarketProvider {
         retry: Number(row.status_retry || 0),
         failed: Number(row.status_failed || 0),
       },
+      fbCounts,
       categories: categoriesRes.rows.map((r) => String(r.v)),
       sources: sourcesRes.rows.map((r) => String(r.v)),
     };
