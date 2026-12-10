@@ -37,25 +37,22 @@ export function formatMarketFacebookMessage(article: MarketArticle): string {
   const source = (article.source || article.creator || '').trim();
   const url = safeSourceUrl(article.raw_url, article.canonical_url);
 
-  const lines: string[] = [`📈 ${headline}`];
+  const topItems: string[] = [`📈 ${headline}`];
+  if (impactLine) topItems.push(impactLine);
+  if (reason) topItems.push(`💡 เหตุผล: ${reason}`);
+  if (tickers.length > 0) topItems.push(`🎯 หุ้นที่เกี่ยวข้อง: ${tickers.join(', ')}`);
 
-  const metaBlock: string[] = [];
-  if (impactLine) metaBlock.push(impactLine);
-  if (reason) metaBlock.push(`💡 เหตุผล: ${reason}`);
-  if (tickers.length > 0) metaBlock.push(`🎯 หุ้นที่เกี่ยวข้อง: ${tickers.join(', ')}`);
-  if (metaBlock.length > 0) {
-    lines.push('', ...metaBlock);
-  }
+  let output = topItems.join('\n.\n');
 
   if (summary) {
-    lines.push('', summary);
+    output += `\n.\n.\n${summary}`;
   }
 
-  const footerBlock: string[] = [];
-  if (source) footerBlock.push(`📰 แหล่งข่าว: ${source}`);
-  if (url) footerBlock.push(`🔗 อ่านต้นฉบับ: ${url}`);
-  if (footerBlock.length > 0) {
-    lines.push('', ...footerBlock);
+  const footerItems: string[] = [];
+  if (source) footerItems.push(`📰 แหล่งข่าว: ${source}`);
+  if (url) footerItems.push(`🔗 อ่านต้นฉบับ: ${url}`);
+  if (footerItems.length > 0) {
+    output += `\n.\n${footerItems.join('\n.\n')}`;
   }
 
   const tickerTags = tickers
@@ -63,7 +60,7 @@ export function formatMarketFacebookMessage(article: MarketArticle): string {
     .filter((tag): tag is string => Boolean(tag));
   const defaultTags = ['#หุ้นอเมริกา', '#ข่าวหุ้นสหรัฐ', '#USMarket'];
   const allTags = [...new Set([...tickerTags, ...defaultTags])];
-  lines.push('', allTags.join(' '));
+  output += `\n\n${allTags.join(' ')}`;
 
-  return lines.join('\n');
+  return output;
 }

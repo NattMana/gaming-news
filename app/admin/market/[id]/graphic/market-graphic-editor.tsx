@@ -51,7 +51,7 @@ export default function MarketGraphicEditor({
   const isRepost = Boolean(alreadyPostedInitially || postId);
 
   const title = (article.ai_title ?? article.title)?.trim() || 'ข่าวไม่มีหัวข้อ';
-  const storageKey = `market-fb-publish:${String(article.id)}`;
+  const storageKey = `market-fb-publish-v2:${String(article.id)}`;
   const previewKey = `${storageKey}:graphic-preview`;
   const captionKey = `${storageKey}:caption`;
   const busy = status === 'exporting' || status === 'publishing';

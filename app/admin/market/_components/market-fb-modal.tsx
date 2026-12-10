@@ -30,7 +30,7 @@ export function MarketFacebookModal({
   onPublished: (articleId: string | number, payload: PublishedPayload) => void;
 }) {
   const defaultCaption = useMemo(() => formatMarketFacebookMessage(article), [article]);
-  const storageKey = `market-fb-publish:${String(article.id)}:caption`;
+  const storageKey = `market-fb-publish-v2:${String(article.id)}:caption`;
   const publishingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
