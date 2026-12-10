@@ -1,3 +1,4 @@
+import { detectMarketSentiment } from '@/lib/market/sentiment';
 import { type MarketArticle, parseAffectedTickers } from '@/lib/market/types';
 
 export type AutoImageResult = {
@@ -186,45 +187,59 @@ export async function generateStockCardImage(
   const ctx = canvas.getContext('2d')!;
 
   const impact = (article.market_impact || '').trim().toLowerCase();
-  const palette =
+  const sentiment = detectMarketSentiment(article);
+
+  const impactPill =
     impact === 'high'
       ? {
-          bg0: '#0b1120',
-          bg1: '#1e132a',
-          bg2: '#471326',
-          accent: '#fb7185',
-          accentGlow: 'rgba(251, 113, 133, 0.26)',
-          pillBg: 'rgba(225, 29, 72, 0.24)',
-          pillBorder: 'rgba(251, 113, 133, 0.55)',
+          pillBg: 'rgba(225, 29, 72, 0.28)',
+          pillBorder: 'rgba(251, 113, 133, 0.6)',
           pillText: '#fecdd3',
           impactLabel: 'HIGH IMPACT',
-          upward: false,
         }
       : impact === 'medium'
         ? {
-            bg0: '#0b1324',
-            bg1: '#1f1b18',
-            bg2: '#3f2a14',
-            accent: '#fbbf24',
-            accentGlow: 'rgba(251, 191, 36, 0.24)',
-            pillBg: 'rgba(217, 119, 6, 0.24)',
-            pillBorder: 'rgba(251, 191, 36, 0.55)',
+            pillBg: 'rgba(217, 119, 6, 0.28)',
+            pillBorder: 'rgba(251, 191, 36, 0.6)',
             pillText: '#fde68a',
             impactLabel: 'MEDIUM IMPACT',
-            upward: true,
           }
         : {
-            bg0: '#091526',
-            bg1: '#0d2630',
-            bg2: '#113c37',
-            accent: '#34d399',
-            accentGlow: 'rgba(52, 211, 153, 0.24)',
-            pillBg: 'rgba(5, 150, 105, 0.25)',
-            pillBorder: 'rgba(52, 211, 153, 0.55)',
+            pillBg: 'rgba(5, 150, 105, 0.28)',
+            pillBorder: 'rgba(52, 211, 153, 0.6)',
             pillText: '#a7f3d0',
             impactLabel: impact === 'low' ? 'LOW IMPACT' : 'US MARKET UPDATE',
-            upward: true,
           };
+
+  const chartTheme =
+    sentiment === 'bullish'
+      ? {
+          bg0: '#071521',
+          bg1: '#0b2628',
+          bg2: '#0f3d33',
+          accent: '#34d399',
+          accentGlow: 'rgba(52, 211, 153, 0.27)',
+          upward: true,
+        }
+      : sentiment === 'bearish'
+        ? {
+            bg0: '#0b1120',
+            bg1: '#211226',
+            bg2: '#481224',
+            accent: '#fb7185',
+            accentGlow: 'rgba(251, 113, 133, 0.27)',
+            upward: false,
+          }
+        : {
+            bg0: '#091426',
+            bg1: '#10213a',
+            bg2: '#173154',
+            accent: '#38bdf8',
+            accentGlow: 'rgba(56, 189, 248, 0.24)',
+            upward: null as boolean | null,
+          };
+
+  const palette = { ...chartTheme, ...impactPill };
 
   // 1. Deep financial backdrop gradient
   const grad = ctx.createLinearGradient(0, 0, width, heroHeight);
@@ -261,8 +276,13 @@ export async function generateStockCardImage(
   const rng = { s: hashSeed(`${String(article.id)}-${article.ai_title || article.title || ''}`) };
   const pts: { x: number; y: number }[] = [];
   const steps = 22;
-  let curY = palette.upward ? heroHeight * 0.72 : heroHeight * 0.36;
-  const drift = palette.upward ? -6.5 : 5.2;
+  let curY =
+    palette.upward === true
+      ? heroHeight * 0.76
+      : palette.upward === false
+        ? heroHeight * 0.3
+        : heroHeight * 0.52;
+  const drift = palette.upward === true ? -8.2 : palette.upward === false ? 7.8 : 0.2;
   for (let i = 0; i <= steps; i++) {
     const x = (width / steps) * i;
     curY = Math.max(95, Math.min(heroHeight - 55, curY + drift + (nextRand(rng) - 0.48) * 44));

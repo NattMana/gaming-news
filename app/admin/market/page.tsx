@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { WorkspaceTabs } from '@/app/admin/_components/workspace-tabs';
+import { MarketAutoPostBar } from '@/app/admin/market/_components/market-autopost-bar';
 import {
   MarketFacebookModal,
   type PublishedPayload,
@@ -446,6 +447,14 @@ export default function USMarketPage() {
             Live database (sent)
           </div>
         </div>
+
+        {/* Auto-Post Control Bar (1 news/hour · plain photo + caption) */}
+        <MarketAutoPostBar
+          onAutoPosted={() => {
+            loadNews(filters);
+            loadStats();
+          }}
+        />
 
         {/* KPI & Pipeline Bar */}
         <section className="market-kpi-grid" aria-label="สรุปภาพรวมข่าวหุ้นสหรัฐฯ">

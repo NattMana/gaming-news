@@ -20,6 +20,8 @@ export interface MarketProvider {
   list(f: MarketFilters): Promise<MarketPageResult>;
   stats(): Promise<MarketStats>;
   get(id: string): Promise<MarketArticle | null>;
+  listAutoPostCandidates(limit?: number): Promise<MarketArticle[]>;
+  getLatestFacebookPostedAt(): Promise<string | null>;
   claimFacebookPublish(id: string, allowRepost?: boolean): Promise<ClaimPublishResult>;
   markFacebookPublished(id: string, postId: string): Promise<MarketArticle | null>;
   markFacebookFailed(id: string, errorMessage: string): Promise<MarketArticle | null>;
@@ -174,6 +176,40 @@ class MockMarketProvider implements MarketProvider {
 
   async get(id: string): Promise<MarketArticle | null> {
     return mockMarketArticles.find((a) => String(a.id) === id) ?? null;
+  }
+
+  async listAutoPostCandidates(limit = 25): Promise<MarketArticle[]> {
+    const cutoff = Date.now() - 24 * 3_600_000;
+    return mockMarketArticles
+      .filter((a) => {
+        if ((a.status || '').trim() !== 'sent') return false;
+        const imp = (a.market_impact || '').trim().toLowerCase();
+        if (imp !== 'high' && imp !== 'medium') return false;
+        const isPosted = Boolean(a.fb_post_id?.trim() || a.fb_status === 'posted');
+        if (isPosted || a.fb_status === 'publishing') return false;
+        const ts = a.pub_date ? new Date(a.pub_date).getTime() : 0;
+        return ts >= cutoff;
+      })
+      .sort((a, b) => {
+        const ia = (a.market_impact || '').trim().toLowerCase() === 'high' ? 1 : 2;
+        const ib = (b.market_impact || '').trim().toLowerCase() === 'high' ? 1 : 2;
+        if (ia !== ib) return ia - ib;
+        const ta = a.pub_date ? new Date(a.pub_date).getTime() : 0;
+        const tb = b.pub_date ? new Date(b.pub_date).getTime() : 0;
+        return tb - ta;
+      })
+      .slice(0, limit);
+  }
+
+  async getLatestFacebookPostedAt(): Promise<string | null> {
+    let latest = 0;
+    for (const a of mockMarketArticles) {
+      if (a.fb_posted_at) {
+        const t = new Date(a.fb_posted_at).getTime();
+        if (Number.isFinite(t) && t > latest) latest = t;
+      }
+    }
+    return latest > 0 ? new Date(latest).toISOString() : null;
   }
 
   async claimFacebookPublish(id: string, allowRepost = false): Promise<ClaimPublishResult> {
@@ -430,6 +466,41 @@ class PostgresMarketProvider implements MarketProvider {
       [id],
     );
     return res.rows[0] ? normalizeMarketRow(res.rows[0] as Record<string, unknown>) : null;
+  }
+
+  async listAutoPostCandidates(limit = 25): Promise<MarketArticle[]> {
+    const hasCols = await this.hasFbColumns();
+    if (!hasCols) return [];
+    const res = await getPool().query(
+      `SELECT *
+       FROM market_news_articles
+       WHERE status = 'sent'
+         AND LOWER(BTRIM(market_impact)) IN ('high', 'medium')
+         AND COALESCE(pub_date, created_at, fetched_at) >= NOW() - INTERVAL '24 hours'
+         AND (fb_post_id IS NULL OR BTRIM(fb_post_id) = '')
+         AND COALESCE(fb_status, '') NOT IN ('posted', 'publishing')
+       ORDER BY
+         CASE WHEN LOWER(BTRIM(market_impact)) = 'high' THEN 1 ELSE 2 END ASC,
+         pub_date DESC NULLS LAST,
+         created_at DESC NULLS LAST,
+         id DESC
+       LIMIT $1`,
+      [limit],
+    );
+    return res.rows.map((r) => normalizeMarketRow(r as Record<string, unknown>));
+  }
+
+  async getLatestFacebookPostedAt(): Promise<string | null> {
+    const hasCols = await this.hasFbColumns();
+    if (!hasCols) return null;
+    const res = await getPool().query(
+      `SELECT MAX(fb_posted_at) AS latest
+       FROM market_news_articles
+       WHERE fb_posted_at IS NOT NULL`,
+    );
+    const val = res.rows[0]?.latest;
+    if (!val) return null;
+    return val instanceof Date ? val.toISOString() : String(val);
   }
 
   async claimFacebookPublish(id: string, allowRepost = false): Promise<ClaimPublishResult> {
