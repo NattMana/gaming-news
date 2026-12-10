@@ -46,6 +46,7 @@ export function MarketFacebookModal({
   const busy = status === 'publishing';
   const headline = (article.ai_title || article.title || '').trim() || 'ข่าวตลาดหุ้นสหรัฐฯ';
   const postUrl = buildFacebookPostUrl(postId);
+  const isRepost = Boolean(article.fb_post_id?.trim() || article.fb_status === 'posted' || postId);
 
   useEffect(() => {
     try {
@@ -143,6 +144,7 @@ export function MarketFacebookModal({
         const form = new FormData();
         form.set('caption', caption);
         form.set('image', imageFile, imageFile.name || 'market-news.png');
+        if (isRepost) form.set('repost', 'true');
         response = await fetch(endpoint, {
           method: 'POST',
           body: form,
@@ -152,7 +154,7 @@ export function MarketFacebookModal({
         response = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: caption }),
+          body: JSON.stringify({ message: caption, ...(isRepost ? { repost: true } : {}) }),
           cache: 'no-store',
         });
       }
@@ -337,6 +339,28 @@ export function MarketFacebookModal({
               disabled={busy || status === 'success'}
             />
 
+            {isRepost && status !== 'success' && (
+              <div className="market-fb-repost-warn" role="note">
+                ⚠️ ข่าวนี้เคยโพสต์ลงเพจไปแล้ว
+                {postUrl && (
+                  <>
+                    {' '}
+                    (
+                    <a
+                      href={postUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ textDecoration: 'underline', fontWeight: 700 }}
+                    >
+                      ดูโพสต์ล่าสุด ↗
+                    </a>
+                    )
+                  </>
+                )}{' '}
+                — หากกดยืนยันด้านล่าง ระบบจะสร้างโพสต์ใหม่บนเพจอีกครั้ง
+              </div>
+            )}
+
             {error && (
               <div className="fb-publish-error" role="alert">
                 {error}
@@ -374,10 +398,25 @@ export function MarketFacebookModal({
                 ? 'กำลังโพสต์ลง Facebook…'
                 : status === 'success'
                   ? '✓ โพสต์แล้ว (Published)'
-                  : imageFile
-                    ? 'Confirm & Publish (โพสต์รูปภาพ + ข้อความ)'
-                    : 'Confirm & Publish (โพสต์ข้อความ)'}
+                  : isRepost
+                    ? imageFile
+                      ? 'Confirm & Repost (ยืนยันโพสต์รูป + ข้อความซ้ำ)'
+                      : 'Confirm & Repost (ยืนยันโพสต์ข้อความซ้ำ)'
+                    : imageFile
+                      ? 'Confirm & Publish (โพสต์รูปภาพ + ข้อความ)'
+                      : 'Confirm & Publish (โพสต์ข้อความ)'}
             </button>
+
+            {status === 'success' && (
+              <button
+                type="button"
+                className="fb-secondary-button"
+                style={{ width: '100%', marginTop: 8 }}
+                onClick={() => setStatus('idle')}
+              >
+                ↻ แก้ไขเพื่อโพสต์ซ้ำอีกรอบ
+              </button>
+            )}
 
             <small className="fb-caption-note">
               ข้อความและรูปที่เลือกใช้สำหรับโพสต์ลง Facebook เท่านั้น ไม่แก้ข้อมูลต้นฉบับในฐานข้อมูล

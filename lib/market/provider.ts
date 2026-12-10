@@ -20,7 +20,7 @@ export interface MarketProvider {
   list(f: MarketFilters): Promise<MarketPageResult>;
   stats(): Promise<MarketStats>;
   get(id: string): Promise<MarketArticle | null>;
-  claimFacebookPublish(id: string): Promise<ClaimPublishResult>;
+  claimFacebookPublish(id: string, allowRepost?: boolean): Promise<ClaimPublishResult>;
   markFacebookPublished(id: string, postId: string): Promise<MarketArticle | null>;
   markFacebookFailed(id: string, errorMessage: string): Promise<MarketArticle | null>;
 }
@@ -165,14 +165,14 @@ class MockMarketProvider implements MarketProvider {
     return mockMarketArticles.find((a) => String(a.id) === id) ?? null;
   }
 
-  async claimFacebookPublish(id: string): Promise<ClaimPublishResult> {
+  async claimFacebookPublish(id: string, allowRepost = false): Promise<ClaimPublishResult> {
     const article = mockMarketArticles.find((a) => String(a.id) === id);
     if (!article) return { status: 'not_found' };
-    if (article.fb_post_id?.trim() || article.fb_status === 'posted') {
-      return { status: 'already_posted', article };
-    }
     if (article.fb_status === 'publishing') {
       return { status: 'in_progress', article };
+    }
+    if (!allowRepost && (article.fb_post_id?.trim() || article.fb_status === 'posted')) {
+      return { status: 'already_posted', article };
     }
     article.fb_status = 'publishing';
     article.fb_error = null;
@@ -192,7 +192,7 @@ class MockMarketProvider implements MarketProvider {
   async markFacebookFailed(id: string, errorMessage: string): Promise<MarketArticle | null> {
     const article = mockMarketArticles.find((a) => String(a.id) === id);
     if (!article) return null;
-    article.fb_status = 'failed';
+    article.fb_status = article.fb_post_id?.trim() ? 'posted' : 'failed';
     article.fb_error = errorMessage.slice(0, 500);
     return article;
   }
@@ -359,18 +359,23 @@ class PostgresMarketProvider implements MarketProvider {
     return res.rows[0] ? normalizeMarketRow(res.rows[0] as Record<string, unknown>) : null;
   }
 
-  async claimFacebookPublish(id: string): Promise<ClaimPublishResult> {
+  async claimFacebookPublish(id: string, allowRepost = false): Promise<ClaimPublishResult> {
     const pool = getPool();
     try {
-      const claimRes = await pool.query(
-        `UPDATE market_news_articles
-         SET fb_status = 'publishing', fb_error = NULL
-         WHERE id::text = $1
-           AND (fb_post_id IS NULL OR BTRIM(fb_post_id) = '')
-           AND COALESCE(fb_status, '') <> 'publishing'
-         RETURNING *`,
-        [id],
-      );
+      const claimSql = allowRepost
+        ? `UPDATE market_news_articles
+           SET fb_status = 'publishing', fb_error = NULL
+           WHERE id::text = $1
+             AND COALESCE(fb_status, '') <> 'publishing'
+           RETURNING *`
+        : `UPDATE market_news_articles
+           SET fb_status = 'publishing', fb_error = NULL
+           WHERE id::text = $1
+             AND (fb_post_id IS NULL OR BTRIM(fb_post_id) = '')
+             AND COALESCE(fb_status, '') <> 'publishing'
+           RETURNING *`;
+
+      const claimRes = await pool.query(claimSql, [id]);
 
       if (claimRes.rows[0]) {
         return {
@@ -381,7 +386,7 @@ class PostgresMarketProvider implements MarketProvider {
 
       const existing = await this.get(id);
       if (!existing) return { status: 'not_found' };
-      if (existing.fb_post_id?.trim() || existing.fb_status === 'posted') {
+      if (!allowRepost && (existing.fb_post_id?.trim() || existing.fb_status === 'posted')) {
         return { status: 'already_posted', article: existing };
       }
       return { status: 'in_progress', article: existing };
@@ -416,7 +421,10 @@ class PostgresMarketProvider implements MarketProvider {
   async markFacebookFailed(id: string, errorMessage: string): Promise<MarketArticle | null> {
     const res = await getPool().query(
       `UPDATE market_news_articles
-       SET fb_status = 'failed',
+       SET fb_status = CASE
+             WHEN fb_post_id IS NOT NULL AND BTRIM(fb_post_id) <> '' THEN 'posted'
+             ELSE 'failed'
+           END,
            fb_error = $2
        WHERE id::text = $1
        RETURNING *`,

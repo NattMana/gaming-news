@@ -1684,3 +1684,23 @@ body {
   font-size: 11px;
   line-height: 1.45;
 }
+
+
+.market-fb-btn-repost {
+  background: #f2fbf5;
+  border: 1px solid #bfe3cb;
+  color: #21633d;
+}
+.market-fb-btn-repost:hover {
+  background: #e4f6ea;
+}
+.market-fb-repost-warn {
+  margin-top: 11px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid #efd9a7;
+  background: #fff9eb;
+  color: #7d5b14;
+  font-size: 12px;
+  line-height: 1.55;
+}

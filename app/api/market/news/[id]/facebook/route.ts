@@ -24,6 +24,7 @@ const idSchema = z
 const jsonBodySchema = z
   .object({
     message: z.string().max(63_000).optional(),
+    repost: z.boolean().optional(),
   })
   .strict();
 
@@ -135,6 +136,7 @@ export async function POST(
   // 3. Parse either multipart/form-data (with optional image file) or JSON body
   const contentType = req.headers.get('content-type') || '';
   let customMessage: string | undefined;
+  let allowRepost = false;
   let imageFile: File | null = null;
   let validatedImageBuffer: ArrayBuffer | null = null;
 
@@ -145,6 +147,8 @@ export async function POST(
     } catch {
       return errorResponse('ข้อมูลอัปโหลดแบบ multipart ไม่ถูกต้อง', 400);
     }
+    const rawRepost = form.get('repost');
+    allowRepost = rawRepost === 'true' || rawRepost === '1';
     const rawMsg = form.get('message') ?? form.get('caption');
     if (rawMsg !== null) {
       if (typeof rawMsg !== 'string') {
@@ -183,6 +187,7 @@ export async function POST(
       return errorResponse('ข้อความโพสต์ไม่ถูกต้อง หรือยาวเกินกำหนด (สูงสุด 63,000 ตัวอักษร)', 400);
     }
     customMessage = parsedBody.data.message;
+    allowRepost = Boolean(parsedBody.data.repost);
   }
 
   if (customMessage !== undefined) {
@@ -211,7 +216,7 @@ export async function POST(
     return errorResponse('ไม่พบข่าวหุ้นรายการนี้ในฐานข้อมูล', 404);
   }
 
-  if (existing.fb_post_id?.trim() || existing.fb_status === 'posted') {
+  if (!allowRepost && (existing.fb_post_id?.trim() || existing.fb_status === 'posted')) {
     return errorResponse('ข่าวนี้ถูกโพสต์ลง Facebook ไปแล้ว', 409, {
       code: 'ALREADY_POSTED',
       postId: existing.fb_post_id || null,
@@ -239,7 +244,7 @@ export async function POST(
   // 6. Claim atomic DB lock to prevent duplicate or concurrent posts
   let claim;
   try {
-    claim = await provider.claimFacebookPublish(id);
+    claim = await provider.claimFacebookPublish(id, allowRepost);
   } catch (e) {
     console.error(
       '[Market Facebook Publish] Claim failed',

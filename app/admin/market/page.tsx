@@ -258,14 +258,14 @@ function MarketCard({
           </Link>
           <button
             type="button"
-            className={`fb-publish-trigger market-fb-btn ${isPosted ? 'market-fb-btn-done' : ''}`}
-            disabled={isPosted || isPublishing}
+            className={`fb-publish-trigger market-fb-btn ${isPosted ? 'market-fb-btn-repost' : ''}`}
+            disabled={isPublishing}
             onClick={() => onOpenPublishModal(article)}
           >
-            {isPosted
-              ? '✓ โพสต์แล้ว'
-              : isPublishing
-                ? 'กำลังโพสต์…'
+            {isPublishing
+              ? 'กำลังโพสต์…'
+              : isPosted
+                ? '↻ โพสต์อีกครั้ง'
                 : isFailed
                   ? 'ลองโพสต์ Facebook อีกครั้ง'
                   : 'โพสต์ลง Facebook'}

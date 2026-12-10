@@ -45,11 +45,10 @@ export default function MarketGraphicEditor({
   const [caption, setCaption] = useState(defaultCaption);
   const [restored, setRestored] = useState(false);
   const [missingPreview, setMissingPreview] = useState(false);
-  const [status, setStatus] = useState<PublishStatus>(
-    alreadyPostedInitially ? 'success' : 'idle',
-  );
+  const [status, setStatus] = useState<PublishStatus>('idle');
   const [error, setError] = useState('');
   const [postId, setPostId] = useState(article.fb_post_id || '');
+  const isRepost = Boolean(alreadyPostedInitially || postId);
 
   const title = (article.ai_title ?? article.title)?.trim() || 'ข่าวไม่มีหัวข้อ';
   const storageKey = `market-fb-publish:${String(article.id)}`;
@@ -121,7 +120,7 @@ export default function MarketGraphicEditor({
       setPng(message.blob);
       setMissingPreview(false);
       setView('preview');
-      setStatus(alreadyPostedInitially || postId ? 'success' : 'idle');
+      setStatus('idle');
       setError('');
     };
 
@@ -130,7 +129,7 @@ export default function MarketGraphicEditor({
       window.removeEventListener('message', receiveExport);
       if (pendingExport.current) window.clearTimeout(pendingExport.current.timeout);
     };
-  }, [alreadyPostedInitially, postId]);
+  }, []);
 
   function requestLatestPng() {
     const target = iframeRef.current?.contentWindow;
@@ -182,6 +181,7 @@ export default function MarketGraphicEditor({
     const form = new FormData();
     form.set('image', png, 'us-market-news.png');
     form.set('caption', caption);
+    if (isRepost) form.set('repost', 'true');
 
     try {
       const response = await fetch(
@@ -230,7 +230,7 @@ export default function MarketGraphicEditor({
   function backToEditor() {
     if (busy) return;
     setError('');
-    setStatus(postId ? 'success' : 'idle');
+    setStatus('idle');
     setMissingPreview(false);
     setView('editor');
   }
@@ -243,7 +243,7 @@ export default function MarketGraphicEditor({
             ← กลับหน้า US Market
           </Link>
           <span className="graphic-news-title">{title}</span>
-          {postId ? (
+          {postId && (
             <span className="market-fb-posted-badge" style={{ marginLeft: 'auto' }}>
               ✓ โพสต์แล้ว
               {postUrl && (
@@ -261,17 +261,21 @@ export default function MarketGraphicEditor({
                 </>
               )}
             </span>
-          ) : (
-            <button
-              className="fb-publish-trigger"
-              type="button"
-              onClick={requestLatestPng}
-              disabled={busy || !frameReady}
-            >
-              {status === 'exporting' ? 'กำลังเตรียมรูป…' : 'Publish to Facebook'}
-            </button>
           )}
-          <span className="graphic-source" style={postId ? { marginLeft: 12 } : undefined}>
+          <button
+            className="fb-publish-trigger"
+            type="button"
+            style={postId ? { marginLeft: 8 } : undefined}
+            onClick={requestLatestPng}
+            disabled={busy || !frameReady}
+          >
+            {status === 'exporting'
+              ? 'กำลังเตรียมรูป…'
+              : postId
+                ? '↻ โพสต์อีกครั้ง'
+                : 'Publish to Facebook'}
+          </button>
+          <span className="graphic-source" style={{ marginLeft: 12 }}>
             US Market Graphic Studio
           </span>
         </div>
@@ -370,6 +374,27 @@ export default function MarketGraphicEditor({
                 placeholder="ใส่ข้อความที่ต้องการเผยแพร่"
                 disabled={busy || status === 'success'}
               />
+              {isRepost && status !== 'success' && (
+                <div className="market-fb-repost-warn" role="note">
+                  ⚠️ ข่าวนี้เคยโพสต์ลงเพจไปแล้ว
+                  {postUrl && (
+                    <>
+                      {' '}
+                      (
+                      <a
+                        href={postUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ textDecoration: 'underline', fontWeight: 700 }}
+                      >
+                        ดูโพสต์ล่าสุด ↗
+                      </a>
+                      )
+                    </>
+                  )}{' '}
+                  — การกดยืนยันจะโพสต์รูปและข้อความนี้เป็นโพสต์ใหม่บนเพจอีกครั้ง
+                </div>
+              )}
               {error && (
                 <div className="fb-publish-error" role="alert">
                   {error}
@@ -405,7 +430,9 @@ export default function MarketGraphicEditor({
                   ? 'Publishing to Facebook…'
                   : status === 'success'
                     ? '✓ Published'
-                    : 'Confirm & Publish'}
+                    : isRepost
+                      ? 'Confirm & Repost (ยืนยันโพสต์ซ้ำ)'
+                      : 'Confirm & Publish'}
               </button>
               <small className="fb-caption-note">
                 caption ที่แก้ไขจะใช้กับโพสต์นี้เท่านั้น ไม่แก้ข้อมูลต้นฉบับในฐานข้อมูล
