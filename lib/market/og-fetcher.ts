@@ -82,6 +82,26 @@ function extractMetaImageUrl(html: string, baseUrl: URL): URL | null {
 
   candidates.sort((a, b) => a.priority - b.priority);
 
+  // Also check <link rel="image_src" href="..."> and JSON-LD image/thumbnailUrl in <head>
+  const linkImgMatch =
+    /<link\s+[^>]*rel\s*=\s*["']image_src["'][^>]*href\s*=\s*["']([^"']+)["']/i.exec(head) ||
+    /<link\s+[^>]*href\s*=\s*["']([^"']+)["'][^>]*rel\s*=\s*["']image_src["']/i.exec(head);
+  if (linkImgMatch?.[1]) {
+    candidates.push({ priority: 6, url: decodeHtmlEntities(linkImgMatch[1].trim()) });
+  }
+
+  const jsonLdImg =
+    /"(?:image|thumbnailUrl)"\s*:\s*"(https?:\\?\/\\?\/[^"]+)"/i.exec(head) ||
+    /"(?:image|thumbnailUrl)"\s*:\s*\{\s*"[^"]*"\s*:\s*"[^"]*"\s*,\s*"url"\s*:\s*"(https?:\\?\/\\?\/[^"]+)"/i.exec(
+      head,
+    );
+  if (jsonLdImg?.[1]) {
+    candidates.push({
+      priority: 7,
+      url: decodeHtmlEntities(jsonLdImg[1].replace(/\\\//g, '/').trim()),
+    });
+  }
+
   for (const c of candidates) {
     try {
       const resolved = new URL(c.url, baseUrl).toString();
@@ -149,8 +169,31 @@ export async function fetchTickerLogoBuffer(
   return null;
 }
 
+export type OgSourceLike = {
+  raw_url?: string | null;
+  canonical_url?: string | null;
+  content?: string | null;
+};
+
+function extractContentImageUrls(content: string | null | undefined): URL[] {
+  if (!content) return [];
+  const results: URL[] = [];
+  const imgRegex = /<img\s+[^>]*src\s*=\s*["']([^"']+)["']/gi;
+  let match: RegExpExecArray | null;
+  while ((match = imgRegex.exec(content)) !== null) {
+    const raw = decodeHtmlEntities(match[1].trim());
+    const safe = isSafePublicUrl(raw);
+    if (!safe) continue;
+    const lower = safe.pathname.toLowerCase();
+    if (lower.endsWith('.svg') || lower.endsWith('.ico')) continue;
+    results.push(safe);
+    if (results.length >= 4) break;
+  }
+  return results;
+}
+
 export async function fetchArticleOgImageBuffer(
-  article: MarketArticle,
+  article: OgSourceLike,
 ): Promise<FetchedImageBuffer | null> {
   const urlsToTry = [article.raw_url, article.canonical_url].filter(
     (u): u is string => Boolean(u && u.trim()),
@@ -202,6 +245,14 @@ export async function fetchArticleOgImageBuffer(
       if (!metaImgUrl) continue;
 
       const img = await fetchSafeImageBytes(metaImgUrl, 4500, 6000);
+      if (img) return img;
+    } catch {}
+  }
+
+  // Fallback: check embedded <img src="..."> inside RSS/scraped content if present
+  for (const contentImgUrl of extractContentImageUrls(article.content)) {
+    try {
+      const img = await fetchSafeImageBytes(contentImgUrl, 4500, 5500);
       if (img) return img;
     } catch {}
   }

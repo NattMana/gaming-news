@@ -4,14 +4,29 @@ import {
   getMarketAutoPostSnapshot,
   runMarketAutoPostCycle,
   setMarketAutoPostEnabled,
+  setMarketAutoPostInterval,
 } from '@/lib/market/auto-poster';
 
 export const runtime = 'nodejs';
+
+const intervalSchema = z.union([
+  z.literal(15),
+  z.literal(20),
+  z.literal(30),
+  z.literal(45),
+  z.literal(60),
+  z.literal(120),
+]);
 
 const bodySchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('toggle'),
     enabled: z.boolean(),
+    intervalMinutes: intervalSchema.optional(),
+  }),
+  z.object({
+    action: z.literal('set_interval'),
+    intervalMinutes: intervalSchema,
   }),
   z.object({
     action: z.literal('run_now'),
@@ -73,7 +88,18 @@ export async function POST(req: NextRequest) {
 
   try {
     if (parsed.data.action === 'toggle') {
-      const snapshot = await setMarketAutoPostEnabled(parsed.data.enabled);
+      const snapshot = await setMarketAutoPostEnabled(
+        parsed.data.enabled,
+        parsed.data.intervalMinutes,
+      );
+      return NextResponse.json(
+        { ok: true, snapshot },
+        { headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+
+    if (parsed.data.action === 'set_interval') {
+      const snapshot = await setMarketAutoPostInterval(parsed.data.intervalMinutes);
       return NextResponse.json(
         { ok: true, snapshot },
         { headers: { 'Cache-Control': 'no-store' } },

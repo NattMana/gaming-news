@@ -26,6 +26,25 @@
     applyDataUrlToStudio(msg.dataUrl, Boolean(msg.onlyIfEmpty));
   });
 
+  window.addEventListener('paste', function (event) {
+    const items = event.clipboardData && event.clipboardData.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf('image/') === 0) {
+        const file = items[i].getAsFile();
+        if (!file) continue;
+        const reader = new FileReader();
+        reader.onload = function () {
+          if (typeof reader.result === 'string') {
+            applyDataUrlToStudio(reader.result, false);
+          }
+        };
+        reader.readAsDataURL(file);
+        break;
+      }
+    }
+  });
+
   if (window.parent !== window) {
     window.parent.postMessage(
       {

@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AutoPostStatusSnapshot } from '@/lib/market/auto-poster';
+import {
+  AUTOPOST_INTERVAL_OPTIONS,
+  DEFAULT_AUTOPOST_INTERVAL_MINUTES,
+  formatAutoPostIntervalThai,
+  isValidAutoPostInterval,
+  type AutoPostIntervalMinutes,
+} from '@/lib/market/types';
 
 const API_BASE = process.env.NEXT_PUBLIC_BASE_PATH || '';
 const BANGKOK_TZ = 'Asia/Bangkok';
@@ -75,6 +82,31 @@ export function MarketAutoPostBar({ onAutoPosted }: { onAutoPosted: () => void }
     }
   }
 
+  async function changeInterval(nextMinutes: AutoPostIntervalMinutes) {
+    if (!snap || busy) return;
+    setBusy(true);
+    setActionMsg('');
+    try {
+      const r = await fetch(`${API_BASE}/api/market/auto-post`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'set_interval', intervalMinutes: nextMinutes }),
+        cache: 'no-store',
+      });
+      const j = await r.json().catch(() => null);
+      if (r.ok && j?.snapshot) {
+        setSnap(j.snapshot);
+        setActionMsg(`ปรับเวลาโพสต์อัตโนมัติเป็นทุก ${formatAutoPostIntervalThai(nextMinutes)} แล้ว`);
+      } else {
+        setActionMsg(j?.error || 'เปลี่ยนความถี่ไม่สำเร็จ');
+      }
+    } catch {
+      setActionMsg('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function runOneNow() {
     if (busy) return;
     const confirmed = window.confirm(
@@ -108,6 +140,11 @@ export function MarketAutoPostBar({ onAutoPosted }: { onAutoPosted: () => void }
 
   const enabled = Boolean(snap?.enabled);
   const running = Boolean(snap?.running) || busy;
+  const currentInterval: AutoPostIntervalMinutes =
+    snap && isValidAutoPostInterval(snap.intervalMinutes)
+      ? snap.intervalMinutes
+      : DEFAULT_AUTOPOST_INTERVAL_MINUTES;
+  const compactIntervalLabel = formatAutoPostIntervalThai(currentInterval, true);
 
   return (
     <section className={`market-autopost-bar ${enabled ? 'is-on' : ''}`} aria-label="ระบบโพสต์อัตโนมัติ">
@@ -116,7 +153,7 @@ export function MarketAutoPostBar({ onAutoPosted }: { onAutoPosted: () => void }
           <span className={`market-autopost-dot ${enabled ? 'on' : 'off'}`} />
           <div>
             <div className="market-autopost-heading">
-              ระบบโพสต์ Facebook อัตโนมัติ (1 ข่าว/ชม. · รูปข่าวเพียว + ข้อความ)
+              ระบบโพสต์ Facebook อัตโนมัติ (โพสต์ทุก {compactIntervalLabel} · รูปข่าวเพียว + ข้อความ)
               <span className={`market-autopost-badge ${enabled ? 'on' : 'off'}`}>
                 {enabled ? 'เปิดทำงาน (ON)' : 'ปิดอยู่ (OFF)'}
               </span>
@@ -163,6 +200,27 @@ export function MarketAutoPostBar({ onAutoPosted }: { onAutoPosted: () => void }
         </div>
 
         <div className="market-autopost-controls">
+          <label className="market-autopost-interval">
+            <span className="market-autopost-interval-label">ความถี่:</span>
+            <select
+              className="market-autopost-interval-select"
+              aria-label="เลือกความถี่การโพสต์อัตโนมัติ"
+              value={currentInterval}
+              disabled={running || !snap}
+              onChange={(e) => {
+                const val = Number(e.target.value);
+                if (isValidAutoPostInterval(val)) {
+                  changeInterval(val);
+                }
+              }}
+            >
+              {AUTOPOST_INTERVAL_OPTIONS.map((mins) => (
+                <option key={mins} value={mins}>
+                  ทุก {formatAutoPostIntervalThai(mins)}
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             type="button"
             className="market-autopost-run-btn"
@@ -178,7 +236,7 @@ export function MarketAutoPostBar({ onAutoPosted }: { onAutoPosted: () => void }
             disabled={running || !snap}
             onClick={toggleEnabled}
           >
-            {enabled ? '⏸ ปิด Auto-Post' : '⚡ เปิด Auto-Post (1 ข่าว/ชม.)'}
+            {enabled ? '⏸ ปิด Auto-Post' : `⚡ เปิด Auto-Post (ทุก ${compactIntervalLabel})`}
           </button>
         </div>
       </div>

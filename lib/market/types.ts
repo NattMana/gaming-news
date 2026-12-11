@@ -2,6 +2,26 @@ export type MarketImpact = 'high' | 'medium' | 'low';
 export type MarketPipelineStatus = 'ready' | 'processing' | 'sent' | 'retry' | 'failed';
 export type MarketFacebookStatus = 'publishing' | 'posted' | 'failed';
 
+export const AUTOPOST_INTERVAL_OPTIONS = [15, 20, 30, 45, 60, 120] as const;
+export type AutoPostIntervalMinutes = (typeof AUTOPOST_INTERVAL_OPTIONS)[number];
+export const DEFAULT_AUTOPOST_INTERVAL_MINUTES: AutoPostIntervalMinutes = 60;
+
+export function isValidAutoPostInterval(value: unknown): value is AutoPostIntervalMinutes {
+  return (
+    typeof value === 'number' &&
+    (AUTOPOST_INTERVAL_OPTIONS as readonly number[]).includes(value)
+  );
+}
+
+export function formatAutoPostIntervalThai(
+  minutes: AutoPostIntervalMinutes,
+  compact = false,
+): string {
+  if (minutes === 60) return compact ? '1 ชม.' : '1 ชั่วโมง';
+  if (minutes === 120) return compact ? '2 ชม.' : '2 ชั่วโมง';
+  return `${minutes} นาที`;
+}
+
 export type MarketArticle = {
   id: string | number;
   url_hash: string | null;

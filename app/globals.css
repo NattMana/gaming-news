@@ -1795,6 +1795,36 @@ body {
   gap: 9px;
   flex-wrap: wrap;
 }
+.market-autopost-interval {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 11px;
+  border-radius: 8px;
+  border: 1px solid #d5ddec;
+  background: #f8faff;
+  font-size: 12px;
+  color: #4b5872;
+}
+.market-autopost-interval-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.market-autopost-interval-select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #d5ddec;
+  background: #fff;
+  color: #26324d;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.market-autopost-interval-select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
 .market-autopost-run-btn {
   border: 1px solid #d5ddec;
   border-radius: 8px;

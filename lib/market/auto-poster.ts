@@ -5,13 +5,20 @@ import { formatMarketFacebookMessage } from '@/lib/market/facebook-template';
 import { fetchArticleOgImageBuffer } from '@/lib/market/og-fetcher';
 import { marketProvider } from '@/lib/market/provider';
 import { generateServerStockHeroPng } from '@/lib/market/server-stock-png';
-import { buildFacebookPostUrl, type MarketArticle } from '@/lib/market/types';
+import {
+  buildFacebookPostUrl,
+  DEFAULT_AUTOPOST_INTERVAL_MINUTES,
+  formatAutoPostIntervalThai,
+  isValidAutoPostInterval,
+  type AutoPostIntervalMinutes,
+  type MarketArticle,
+} from '@/lib/market/types';
 
-export const HOURLY_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+export const HOURLY_INTERVAL_MS = 60 * 60 * 1000; // 1 hour (default fallback)
 const RECHECK_WHEN_EMPTY_MS = 10 * 60 * 1000; // 10 minutes when queue is empty
 const RETRY_ON_ERROR_MS = 15 * 60 * 1000; // 15 minutes backoff on error
 const TOGGLE_ON_GRACE_MS = 60 * 1000; // 60s countdown when turned ON
-const TICK_INTERVAL_MS = 30 * 1000; // background check every 30s
+const TICK_INTERVAL_MS = 15 * 1000; // background check every 15s
 
 const STATE_FILE = path.join(os.tmpdir(), 'gaming-dashboard-market-autopost.json');
 
@@ -19,6 +26,7 @@ export type AutoPostImageSource = 'og' | 'stock-chart' | null;
 
 export type AutoPostState = {
   enabled: boolean;
+  intervalMinutes: AutoPostIntervalMinutes;
   running: boolean;
   lastAutoPostedAt: string | null;
   nextRunAt: string | null;
@@ -59,6 +67,7 @@ function savePersistedState(state: AutoPostState) {
   try {
     const toSave: Partial<AutoPostState> = {
       enabled: state.enabled,
+      intervalMinutes: state.intervalMinutes,
       lastAutoPostedAt: state.lastAutoPostedAt,
       nextRunAt: state.nextRunAt,
       lastArticleId: state.lastArticleId,
@@ -73,6 +82,13 @@ function savePersistedState(state: AutoPostState) {
   } catch {}
 }
 
+function resolveDefaultInterval(savedInterval: unknown): AutoPostIntervalMinutes {
+  if (isValidAutoPostInterval(savedInterval)) return savedInterval;
+  const envVal = Number(process.env.MARKET_AUTOPOST_INTERVAL_MINUTES);
+  if (isValidAutoPostInterval(envVal)) return envVal;
+  return DEFAULT_AUTOPOST_INTERVAL_MINUTES;
+}
+
 function getStore(): GlobalStore {
   if (!g.__marketAutoPoster) {
     const saved = loadPersistedState();
@@ -84,6 +100,7 @@ function getStore(): GlobalStore {
     g.__marketAutoPoster = {
       state: {
         enabled: defaultEnabled,
+        intervalMinutes: resolveDefaultInterval(saved.intervalMinutes),
         running: false,
         lastAutoPostedAt: typeof saved.lastAutoPostedAt === 'string' ? saved.lastAutoPostedAt : null,
         nextRunAt: typeof saved.nextRunAt === 'string' ? saved.nextRunAt : null,
@@ -103,8 +120,17 @@ function getStore(): GlobalStore {
       timer: null,
       inFlight: false,
     };
+  } else if (!isValidAutoPostInterval(g.__marketAutoPoster.state.intervalMinutes)) {
+    g.__marketAutoPoster.state.intervalMinutes = DEFAULT_AUTOPOST_INTERVAL_MINUTES;
   }
   return g.__marketAutoPoster;
+}
+
+function getIntervalMs(store: GlobalStore): number {
+  const mins = isValidAutoPostInterval(store.state.intervalMinutes)
+    ? store.state.intervalMinutes
+    : DEFAULT_AUTOPOST_INTERVAL_MINUTES;
+  return mins * 60 * 1000;
 }
 
 function redactToken(msg: string, token: string): string {
@@ -139,8 +165,9 @@ async function computeSafeNextRunMs(store: GlobalStore, immediateGraceMs: number
     } catch {}
   }
 
-  if (latestPostMs > 0 && now - latestPostMs < HOURLY_INTERVAL_MS) {
-    return latestPostMs + HOURLY_INTERVAL_MS;
+  const intervalMs = getIntervalMs(store);
+  if (latestPostMs > 0 && now - latestPostMs < intervalMs) {
+    return latestPostMs + intervalMs;
   }
   return now + immediateGraceMs;
 }
@@ -244,9 +271,10 @@ export async function runMarketAutoPostCycle(options?: {
     upload.set('published', 'true');
     upload.set('access_token', accessToken);
 
-    console.log('[Market AutoPost] Publishing hourly photo post', {
+    console.log('[Market AutoPost] Publishing scheduled photo post', {
       articleId,
       imageSource,
+      intervalMinutes: store.state.intervalMinutes,
       manualTrigger: Boolean(options?.manualTrigger),
     });
 
@@ -293,7 +321,7 @@ export async function runMarketAutoPostCycle(options?: {
         : 'โพสต์อัตโนมัติสำเร็จ (ใช้กราฟหุ้น + โลโก้บริษัท เพราะไม่เหลือข่าวที่ดึงรูปต้นฉบับได้)';
 
     if (store.state.enabled) {
-      store.state.nextRunAt = new Date(Date.now() + HOURLY_INTERVAL_MS).toISOString();
+      store.state.nextRunAt = new Date(Date.now() + getIntervalMs(store)).toISOString();
     } else {
       store.state.nextRunAt = null;
     }
@@ -354,19 +382,47 @@ export function startMarketAutoPosterLoop() {
   }
 }
 
-export async function setMarketAutoPostEnabled(enabled: boolean): Promise<AutoPostStatusSnapshot> {
+export async function setMarketAutoPostEnabled(
+  enabled: boolean,
+  intervalMinutes?: AutoPostIntervalMinutes,
+): Promise<AutoPostStatusSnapshot> {
   startMarketAutoPosterLoop();
   const store = getStore();
+  if (isValidAutoPostInterval(intervalMinutes)) {
+    store.state.intervalMinutes = intervalMinutes;
+  }
   store.state.enabled = enabled;
   store.state.lastError = null;
 
   if (enabled) {
     const nextMs = await computeSafeNextRunMs(store, TOGGLE_ON_GRACE_MS);
     store.state.nextRunAt = new Date(nextMs).toISOString();
-    store.state.lastNote = 'เปิดระบบโพสต์อัตโนมัติแล้ว (ความถี่ 1 ข่าว / ชั่วโมง)';
+    store.state.lastNote = `เปิดระบบโพสต์อัตโนมัติแล้ว (โพสต์ทุก ${formatAutoPostIntervalThai(store.state.intervalMinutes)})`;
   } else {
     store.state.nextRunAt = null;
     store.state.lastNote = 'ปิดระบบโพสต์อัตโนมัติชั่วคราว';
+  }
+  savePersistedState(store.state);
+  return await getMarketAutoPostSnapshot();
+}
+
+export async function setMarketAutoPostInterval(
+  intervalMinutes: AutoPostIntervalMinutes,
+): Promise<AutoPostStatusSnapshot> {
+  startMarketAutoPosterLoop();
+  const store = getStore();
+  const safeInterval = isValidAutoPostInterval(intervalMinutes)
+    ? intervalMinutes
+    : DEFAULT_AUTOPOST_INTERVAL_MINUTES;
+  store.state.intervalMinutes = safeInterval;
+  const label = formatAutoPostIntervalThai(safeInterval);
+
+  if (store.state.enabled) {
+    const nextMs = await computeSafeNextRunMs(store, TOGGLE_ON_GRACE_MS);
+    store.state.nextRunAt = new Date(nextMs).toISOString();
+    store.state.lastNote = `ปรับความถี่โพสต์อัตโนมัติเป็นทุก ${label}`;
+  } else {
+    store.state.lastNote = `ตั้งค่าความถี่โพสต์อัตโนมัติเป็นทุก ${label} (ระบบยังปิดอยู่)`;
   }
   savePersistedState(store.state);
   return await getMarketAutoPostSnapshot();
