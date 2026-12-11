@@ -1,0 +1,343 @@
+@import url('https://fonts.googleapis.com/css2?family=Kanit:wght@400;500;600;700;800&family=Prompt:wght@400;500;600;700;800&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap');
+:root {
+  font-family: 'IBM Plex Sans Thai', sans-serif;
+  color: #282838;
+  background: #f4f5f8;
+  font-synthesis: none;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+header {
+  height: 76px;
+  background: white;
+  border-bottom: 1px solid #e8e9ef;
+  padding: 0 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: #6e5bd5;
+  color: white;
+  font-size: 21px;
+}
+.brand strong,
+.brand small {
+  display: block;
+}
+.brand strong {
+  font-size: 16px;
+}
+.brand small {
+  font-size: 12px;
+  color: #8b8c9b;
+}
+nav {
+  display: flex;
+  gap: 10px;
+}
+button {
+  border: 1px solid #e1e2e9;
+  border-radius: 9px;
+  background: white;
+  padding: 10px 16px;
+  font:
+    600 14px 'IBM Plex Sans Thai',
+    sans-serif;
+  color: #454657;
+  cursor: pointer;
+}
+button:hover {
+  border-color: #a69bdf;
+}
+.primary {
+  background: #6e5bd5;
+  border: 0;
+  color: white;
+}
+
+/* Enlarged left control sidebar + pinned scrollable workspace */
+main {
+  display: grid;
+  grid-template-columns: clamp(440px, 34vw, 520px) minmax(0, 1fr);
+  height: calc(100vh - 76px);
+}
+aside {
+  padding: 28px 28px 40px;
+  background: white;
+  border-right: 1px solid #e8e9ef;
+  overflow-y: auto;
+}
+h1 {
+  font-size: 23px;
+  font-weight: 700;
+  margin: 0;
+  color: #1f2030;
+}
+.muted {
+  font-size: 14px;
+  color: #7c7e90;
+  margin: 6px 0 22px;
+}
+details {
+  border-top: 1px solid #e9eaf0;
+  padding: 18px 0;
+}
+summary {
+  font-size: 16px;
+  font-weight: 700;
+  color: #232436;
+  cursor: pointer;
+  list-style: none;
+  padding: 2px 0;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary:after {
+  content: '⌄';
+  float: right;
+  font-size: 16px;
+  color: #9395a6;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 15px 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: #4f5164;
+}
+.field input:not([type='range']):not([type='color']),
+.field textarea,
+.field select {
+  width: 100%;
+  border: 1px solid #d7d9e4;
+  border-radius: 9px;
+  padding: 11px 13px;
+  font:
+    15px 'IBM Plex Sans Thai',
+    sans-serif;
+  color: #242536;
+  background: #fcfcfe;
+}
+.field input:not([type='range']):not([type='color']):focus,
+.field textarea:focus,
+.field select:focus {
+  outline: 2px solid #dcd6fa;
+  border-color: #8b7be0;
+  background: #fff;
+}
+.field select,
+.field input[type='number'] {
+  height: 44px;
+}
+.field input[type='color'] {
+  height: 44px;
+  width: 100%;
+  padding: 4px;
+  background: white;
+  border: 1px solid #d7d9e4;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.field input[type='range'] {
+  width: 100%;
+  height: 8px;
+  margin-top: 4px;
+  accent-color: #7361d7;
+  cursor: pointer;
+}
+.range-value {
+  align-self: flex-end;
+  color: #5c5e72;
+  font-size: 13px;
+  font-weight: 600;
+}
+.field textarea {
+  resize: vertical;
+  line-height: 1.58;
+}
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.upload {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed #bcb8d8;
+  background: #faf9fd;
+  border-radius: 10px;
+  color: #5c4bc0;
+  height: 68px;
+  margin: 14px 0;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.upload:hover {
+  background: #f3f0fc;
+  border-color: #8f82dc;
+}
+.upload input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  font-size: 0;
+  cursor: pointer;
+}
+.upload.compact {
+  height: 56px;
+}
+.plain {
+  padding: 6px 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #905268;
+  border: 0;
+  background: none;
+}
+.plain:hover {
+  text-decoration: underline;
+}
+.hint {
+  font-size: 13px;
+  line-height: 1.65;
+  padding: 13px 15px;
+  background: #f5f4fb;
+  border-radius: 9px;
+  color: #6f7083;
+}
+.image-hint {
+  margin: 4px 0 0;
+}
+
+.work {
+  padding: 28px 36px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.workhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+.workhead > div > small {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #9992ba;
+}
+.workhead h2 {
+  font-size: 19px;
+  margin: 2px 0 0;
+}
+.workhead > span {
+  text-align: right;
+  font-size: 12px;
+  color: #656679;
+}
+.workhead > span small {
+  color: #9b9cab;
+}
+.stage {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.graphic {
+  position: relative;
+  width: min(100%, 940px);
+  aspect-ratio: 940/788;
+  overflow: hidden;
+  background: #353348;
+  box-shadow: 0 12px 40px #34325020;
+  container-type: inline-size;
+}
+.graphic > canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.graphic > canvas.crop-draggable {
+  cursor: grab;
+  touch-action: none;
+}
+.graphic > canvas.crop-dragging {
+  cursor: grabbing;
+}
+footer {
+  font-size: 12px;
+  color: #8f90a2;
+  display: flex;
+  justify-content: space-between;
+  padding: 0 20px 8px;
+}
+
+@media (max-width: 1050px) {
+  main {
+    grid-template-columns: 390px minmax(0, 1fr);
+  }
+  aside {
+    padding: 22px 20px 32px;
+  }
+  .work {
+    padding: 22px 18px;
+  }
+}
+@media (max-width: 780px) {
+  main {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+  .work {
+    order: -1;
+    padding: 16px 12px;
+  }
+  .stage {
+    padding: 14px 0;
+  }
+  aside {
+    border: 0;
+    border-top: 1px solid #eee;
+    overflow-y: visible;
+  }
+  header {
+    height: 66px;
+    padding: 0 12px;
+  }
+  nav {
+    gap: 6px;
+  }
+  button {
+    padding: 8px 11px;
+    font-size: 12px;
+  }
+  footer {
+    display: none;
+  }
+}

@@ -1,7 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import {
+  fetchGamingArticleOgDataUrl,
+  generateGamingFallbackHeroDataUrl,
+  resolveAutoGamingHero,
+} from '@/lib/gaming-auto-image';
 import type { Article } from '@/lib/types';
 
 const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH || '';
@@ -14,6 +19,7 @@ type GraphicMessage = {
   requestId?: unknown;
   blob?: unknown;
   error?: unknown;
+  hasExistingImage?: unknown;
 };
 
 export default function GraphicEditor({ article, back }: { article: Article; back: string }) {
@@ -35,6 +41,7 @@ export default function GraphicEditor({ article, back }: { article: Article; bac
   const [status, setStatus] = useState<PublishStatus>('idle');
   const [error, setError] = useState('');
   const [postId, setPostId] = useState('');
+  const [autoBusy, setAutoBusy] = useState(false);
   const title = (article.ai_title ?? article.title)?.trim() || 'ข่าวไม่มีหัวข้อ';
   const storageKey = `facebook-publish:${String(article.id)}`;
   const previewKey = `${storageKey}:preview`;
@@ -70,12 +77,51 @@ export default function GraphicEditor({ article, back }: { article: Article; bac
     return () => URL.revokeObjectURL(url);
   }, [png]);
 
+  const injectGamingHero = useCallback(
+    async (mode: 'auto' | 'og' | 'gaming-card', onlyIfEmpty: boolean) => {
+      const target = iframeRef.current?.contentWindow;
+      if (!target) return;
+      setAutoBusy(true);
+      setError('');
+      try {
+        let dataUrl = '';
+        if (mode === 'og') {
+          const og = await fetchGamingArticleOgDataUrl(article, BASE_PATH);
+          dataUrl = og || generateGamingFallbackHeroDataUrl(article);
+        } else if (mode === 'gaming-card') {
+          dataUrl = generateGamingFallbackHeroDataUrl(article);
+        } else {
+          const resolved = await resolveAutoGamingHero(article, BASE_PATH);
+          dataUrl = resolved.dataUrl;
+        }
+        if (dataUrl) {
+          target.postMessage(
+            { type: 'SET_GAMING_HERO_IMAGE', dataUrl, onlyIfEmpty },
+            window.location.origin,
+          );
+        }
+      } catch {
+      } finally {
+        setAutoBusy(false);
+      }
+    },
+    [article],
+  );
+
   useEffect(() => {
     const receiveExport = (event: MessageEvent<GraphicMessage>) => {
       const iframe = iframeRef.current;
       if (!iframe?.contentWindow || event.source !== iframe.contentWindow) return;
       if (event.origin !== window.location.origin) return;
       const message = event.data;
+
+      if (message?.type === 'GAMING_STUDIO_READY') {
+        if (!message.hasExistingImage) {
+          injectGamingHero('auto', true);
+        }
+        return;
+      }
+
       const pending = pendingExport.current;
       if (!pending || message?.requestId !== pending.requestId) return;
       if (
@@ -108,7 +154,7 @@ export default function GraphicEditor({ article, back }: { article: Article; bac
       window.removeEventListener('message', receiveExport);
       if (pendingExport.current) window.clearTimeout(pendingExport.current.timeout);
     };
-  }, []);
+  }, [injectGamingHero]);
 
   function requestLatestPng() {
     const target = iframeRef.current?.contentWindow;
@@ -208,10 +254,40 @@ export default function GraphicEditor({ article, back }: { article: Article; bac
             ← กลับรายการข่าว
           </Link>
           <span className="graphic-news-title">{title}</span>
-          <button className="fb-publish-trigger" type="button" onClick={requestLatestPng} disabled={busy || !frameReady}>
-            {status === 'exporting' ? 'กำลังเตรียมรูป…' : 'Publish to Facebook'}
-          </button>
-          <span className="graphic-source">ตัวแก้ไขจาก Gaming News Studio</span>
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="fb-secondary-button"
+              style={{ marginTop: 0, padding: '6px 10px', fontSize: 11 }}
+              disabled={busy || autoBusy || !frameReady}
+              onClick={() => injectGamingHero('og', false)}
+              title="ดึงภาพปกจากลิงก์ข่าวเกมต้นฉบับ (og:image / RSS)"
+            >
+              {autoBusy ? 'กำลังดึงรูป…' : '📰 รูปต้นฉบับ'}
+            </button>
+            <button
+              type="button"
+              className="fb-secondary-button"
+              style={{ marginTop: 0, padding: '6px 10px', fontSize: 11 }}
+              disabled={busy || autoBusy || !frameReady}
+              onClick={() => injectGamingHero('gaming-card', false)}
+              title="สร้างพื้นหลังกราฟิกธีมข่าวเกมอัตโนมัติ"
+            >
+              🎮 พื้นหลังธีมเกม
+            </button>
+            <button
+              className="fb-publish-trigger"
+              type="button"
+              style={{ marginLeft: 0 }}
+              onClick={requestLatestPng}
+              disabled={busy || !frameReady}
+            >
+              {status === 'exporting' ? 'กำลังเตรียมรูป…' : 'Publish to Facebook'}
+            </button>
+          </div>
+          <span className="graphic-source" style={{ marginLeft: 10 }}>
+            ตัวแก้ไขจาก Gaming News Studio
+          </span>
         </div>
         <iframe
           ref={iframeRef}
